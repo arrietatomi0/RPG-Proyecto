@@ -3,6 +3,9 @@ setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
 
+set "NOPAUSE="
+if /I "%~1"=="--no-pause" set "NOPAUSE=1"
+
 echo ============================================================
 echo   Sincronizar RPG con Roblox Studio
 echo ============================================================
@@ -18,7 +21,7 @@ if not defined PY (
 if not defined PY (
   echo [ERROR] No se encontro Python. Instalalo o agregalo al PATH.
   echo.
-  pause
+  if not defined NOPAUSE pause
   exit /b 1
 )
 
@@ -29,11 +32,11 @@ if errorlevel 1 (
   echo Lee el mensaje de arriba ^(CONFLICTO, FRENADO o un Play test corriendo en Studio^).
   echo Si hay un Play / Team Test abierto en Roblox Studio, paramelo y volve a ejecutar este .bat.
   echo.
-  pause
+  if not defined NOPAUSE pause
   exit /b 1
 )
 
 echo.
 echo LISTO. Cambios sincronizados con Roblox Studio y version guardada.
-pause
+if not defined NOPAUSE pause
 endlocal

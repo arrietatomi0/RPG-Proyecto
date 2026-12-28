@@ -57,8 +57,11 @@ rpg-gacha/
 ├─ SINCRONIZAR.bat            -> doble clic: sync --save con Roblox Studio (no usa Git)
 ├─ GUIA_OPENCODE_COLABORADOR.md -> guía para el OpenCode que trabaja desde la otra PC en el lugar compartido
 ├─ rpg-gacha.rbxlx            -> lugar de Roblox generado desde src/ (no editar a mano)
+├─ plugin/
+│  └─ EditorMapasRPG.luau      -> plugin local de Studio: pintar piso y props (escribe Shared.RoomMaps)
 ├─ tools/
 │  ├─ build_place.py          -> arma rpg-gacha.rbxlx a partir de src/ (Python, sin dependencias)
+│  ├─ build_plugin.py         -> empaqueta e instala el plugin Editor de mapas RPG en Studio
 │  └─ studio_mcp.py           -> sincroniza src/ con el lugar abierto en Studio (MCP integrado; sin Rojo)
 └─ src/
    ├─ ReplicatedStorage/
@@ -72,7 +75,8 @@ rpg-gacha/
    │        ├─ MobSprites.luau   -> píxeles de los sprites de enemigos (Skeleton y Orc)
    │        ├─ CombatFx.luau     -> fotogramas RLE de Slash, Shockwave, AstralConvergence y FireVortex
    │        ├─ TilesetArt.luau   -> pixel art de pisos, muros y props (generado; no editar a mano)
-   │        └─ RoomTiles.luau    -> diseño editable de las salas: mapas de piso, filas de muros y props con posición en tiles
+   │        ├─ RoomTiles.luau    -> leyendas de tiles, filas de muros y definiciones de props
+   │        └─ RoomMaps.luau     -> mapas de piso (filas de tiles) y props colocados; lo edita el plugin de Studio
    ├─ ServerScriptService/
    │  ├─ main.server.luau
    │  └─ Server/
@@ -117,6 +121,42 @@ abierto, cerralo y volvé a abrirlo para ver los cambios.
 
 Los cambios se hacen en `src/` y se pasan al lugar con el generador. Si tocás scripts
 directo en Studio, `python tools/studio_mcp.py pull` (o `sync --save`) los trae de vuelta a `src/`.
+
+### Editor de mapas en Studio (plugin local con vista 3D en vivo)
+
+Los mapas de piso (Lobby 22×22, Dungeon 20×20) y la colocación de props se editan con el
+plugin local **Editor de mapas RPG** (`plugin/EditorMapasRPG.luau`), que se instala en
+**cada PC** en la carpeta de plugins de Studio (no viaja por Team Create):
+
+```
+python tools/build_plugin.py
+```
+
+`build_plugin.py` embebe el pixel art de `TilesetArt.luau` dentro del plugin. Después de
+instalarlo (o de cambiar el plugin) hay que **reiniciar Roblox Studio una vez**. Se usa
+desde **Plugins → Editor de mapas** (el panel se abre a la derecha y la cámara se centra
+en la vista previa):
+
+- Al abrirlo arma una **vista previa 3D en vivo** de la sala (en `Workspace.MapEditorPreview`,
+  lejos del mapa real, `Archivable = false`, se borra al cerrar el panel): piso y muros con
+  los tilesets reales (`EditableImage` + `Texture`) y props con sus sprites.
+- **Lobby / Dungeon**: sala a editar.
+- **Centrar vista**: vuelve a encuadrar la cámara en la vista previa.
+- **Pincel de piso**: elegí un tile (Pasto, Pasto con flores, Adoquín / Tierra, Adoquín
+  oscuro, Losas) y hacé clic o arrastrá **sobre la grilla 2D o directamente sobre el piso
+  3D**. Cada tile se redibuja al instante. Clic derecho pinta el tile por defecto.
+- **Props**: elegí un prop de la lista y hacé clic izquierdo en una celda (grilla o piso
+  3D) para colocarlo; clic derecho en una celda quita el último prop que tenga. Se ve al
+  instante en la vista 3D.
+- **Autoguardado**: ~0,35 s después del último cambio se escribe solo
+  `ReplicatedStorage.Shared.RoomMaps` en el lugar (Team Create lo replica al otro
+  colaborador). El botón **Guardar** fuerza el guardado; **Recargar** relee desde Studio.
+- Apretá **Play** para probar el juego: usa exactamente el mapa que pintaste.
+
+El mapa editado queda en Studio; para bajarlo a `src/` y mantener el proyecto al día,
+`python tools/studio_mcp.py pull` (o el próximo `sync --save` lo integra solo). El plugin
+lee y guarda `Shared/RoomMaps`, así que `RoomTiles.luau` ya no tiene los mapas: solo
+leyendas, muros y definiciones.
 
 ### Actualizar el proyecto compartido en Roblox Studio (Team Create)
 
