@@ -11,7 +11,7 @@ cada sesión.
 - Lugar compartido: **Proyecto de RPG** — Team Create
 - `placeId`: `119776753310162`
 - `universeId`: `10795940492`
-- Repositorio GitHub: https://github.com/arrietatomi0/RPG-Proyecto
+- Repositorio GitHub (solo para descargar el proyecto): https://github.com/arrietatomi0/RPG-Proyecto
 - Carpeta del proyecto: la que contiene `src/`, `tools/studio_mcp.py`, `SINCRONIZAR.bat` y este archivo.
 
 > En el repo de GitHub **no están** las carpetas `assets/` ni `assets2/` (assets originales de
@@ -273,8 +273,8 @@ python tools/studio_mcp.py pull
 python tools/studio_mcp.py sync --save
 ```
 
-En Windows, en vez del comando podés hacer doble clic en `SINCRONIZAR.bat` (hace lo mismo
-y además commitea/pushea a GitHub si hay cambios).
+En Windows, en vez del comando podés hacer doble clic en `SINCRONIZAR.bat` (hace
+exactamente `sync --save`; no usa Git).
 
 Con eso alcanza: sube lo tuyo, baja lo que haya cambiado el otro colaborador (si no choca
 en el mismo archivo) y guarda una versión nueva en la nube. Si aparece `CONFLICTO`, correr

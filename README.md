@@ -4,9 +4,9 @@ RPG roguelike con gacha. La lógica importante corre en el servidor.
 El cliente dibuja, maneja la cámara y pide acciones. Los scripts fuente viven en `src/`
 y el lugar de Roblox (`rpg-gacha.rbxlx`) se genera con `tools/build_place.py`, sin Rojo.
 
-- Repositorio GitHub: https://github.com/arrietatomi0/RPG-Proyecto
+- Repositorio GitHub (solo para descargar/backup): https://github.com/arrietatomi0/RPG-Proyecto
 - Sincronización diaria con el Studio compartido: doble clic en `SINCRONIZAR.bat`
-  (equivale a `python tools/studio_mcp.py sync --save` y además hace commit/push a GitHub).
+  (equivale a `python tools/studio_mcp.py sync --save`). No usa Git.
 
 ## Estado actual
 
@@ -54,7 +54,7 @@ Las probabilidades son constantes; cada raza secreta tiene un 0,2 % de aparecer.
 ```
 rpg-gacha/
 ├─ .gitignore
-├─ SINCRONIZAR.bat            -> doble clic: sync --save con Studio + commit/push a GitHub
+├─ SINCRONIZAR.bat            -> doble clic: sync --save con Roblox Studio (no usa Git)
 ├─ GUIA_OPENCODE_COLABORADOR.md -> guía para el OpenCode que trabaja desde la otra PC en el lugar compartido
 ├─ rpg-gacha.rbxlx            -> lugar de Roblox generado desde src/ (no editar a mano)
 ├─ tools/
@@ -149,8 +149,7 @@ Qué hace `sync --save`:
 - `python tools/studio_mcp.py pull` trae a `src/` lo del lugar sin pisar cambios locales sin
   subir (`--force` pisa; `sync --force` sobrescribe Studio; usar solo a sabiendas).
 - En Windows, después de un cambio alcanza con doble clic en `SINCRONIZAR.bat`: hace
-  `sync --save` con Studio y, si hay cambios, `git add` + `commit` + `push` a GitHub.
-  Acepta un mensaje opcional: `SINCRONIZAR.bat "arreglo del portal"`.
+  exactamente `python tools/studio_mcp.py sync --save` con Studio (no usa Git ni toca GitHub).
 - Guía completa para el otro OpenCode: `GUIA_OPENCODE_COLABORADOR.md`.
 
 1. Elegí **GUERRERO** o **MAGO** en la pantalla inicial.
