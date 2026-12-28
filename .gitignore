@@ -1,0 +1,16 @@
+# Archivos que no se suben a Git
+/build/
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+.studio_sync_state.json
+__pycache__/
+*.pyc
+
+# Assets originales de terceros (pesados; el juego usa los .luau generados en src/)
+/assets/
+/assets2/
+
+# Notas viejas de conversaciones
+CONTEXTO.md
