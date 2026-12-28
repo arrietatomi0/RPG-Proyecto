@@ -246,31 +246,6 @@ local function getTilePixels(name)
 	return image.pixels
 end
 
-local propEditableCache = {}
-local function getPropEditable(kind)
-	local cached = propEditableCache[kind]
-	if cached ~= nil then
-		return cached or nil
-	end
-	local image = getArtImage(kind)
-	if not image then
-		propEditableCache[kind] = false
-		return nil
-	end
-	local ok, editable = pcall(function()
-		local assetService = game:GetService("AssetService")
-		local ed = assetService:CreateEditableImage({ Size = Vector2.new(image.width, image.height) })
-		ed:WritePixelsBuffer(Vector2.zero, Vector2.new(image.width, image.height), image.pixels)
-		return ed
-	end)
-	if ok and editable then
-		propEditableCache[kind] = editable
-		return editable
-	end
-	propEditableCache[kind] = false
-	return nil
-end
-
 local wallArtCache = {}
 local function getWallArt(roomName)
 	local cached = wallArtCache[roomName]
@@ -779,26 +754,28 @@ local function rebuildPalette()
 	propPaletteButtons = {}
 
 	if state.mode == "floor" then
-		paletteHolder.Size = UDim2.new(1, -16, 0, 42)
-		local layout = Instance.new("UIListLayout")
+		paletteHolder.Size = UDim2.new(1, -16, 0, 68)
+		local layout = Instance.new("UIGridLayout")
+		layout.CellSize = UDim2.fromOffset(150, 30)
+		layout.CellPadding = UDim2.fromOffset(4, 4)
 		layout.FillDirection = Enum.FillDirection.Horizontal
-		layout.Padding = UDim.new(0, 6)
-		layout.VerticalAlignment = Enum.VerticalAlignment.Center
+		layout.FillDirectionMaxCells = 2
+		layout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 		layout.SortOrder = Enum.SortOrder.LayoutOrder
 		layout.Parent = paletteHolder
 
 		for index, tile in ipairs(FLOOR_TILES[state.room]) do
 			local button = newButton({
 				LayoutOrder = index,
-				Size = UDim2.fromOffset(174, 36),
-				Text = "     " .. tile.Name .. "  [" .. tile.Char .. "]",
+				Size = UDim2.fromOffset(150, 30),
+				Text = "     " .. tile.Name .. " [" .. tile.Char .. "]",
 				TextXAlignment = Enum.TextXAlignment.Left,
-				TextSize = 12,
+				TextSize = 11,
 				Parent = paletteHolder,
 			})
 			local swatch = Instance.new("Frame")
-			swatch.Size = UDim2.fromOffset(18, 18)
-			swatch.Position = UDim2.fromOffset(8, 9)
+			swatch.Size = UDim2.fromOffset(14, 14)
+			swatch.Position = UDim2.fromOffset(6, 8)
 			swatch.BackgroundColor3 = tile.Color
 			swatch.BorderSizePixel = 0
 			swatch.Parent = button
@@ -825,18 +802,19 @@ local function rebuildPalette()
 		addCorner(scroller, 8)
 
 		local grid = Instance.new("UIGridLayout")
-		grid.CellSize = UDim2.fromOffset(182, 24)
+		grid.CellSize = UDim2.fromOffset(150, 24)
 		grid.CellPadding = UDim2.fromOffset(4, 4)
 		grid.FillDirection = Enum.FillDirection.Horizontal
-		grid.FillDirectionMaxCells = 3
+		grid.FillDirectionMaxCells = 2
+		grid.HorizontalAlignment = Enum.HorizontalAlignment.Left
 		grid.SortOrder = Enum.SortOrder.LayoutOrder
 		grid.Parent = scroller
 
 		for index, prop in ipairs(PROPS) do
 			local button = newButton({
 				LayoutOrder = index,
-				Size = UDim2.fromOffset(182, 24),
-				Text = "     " .. prop.Label .. "  " .. prop.Kind .. "  (" .. prop.W .. "x" .. prop.H .. ")",
+				Size = UDim2.fromOffset(150, 24),
+				Text = "     " .. prop.Label .. "  " .. prop.Kind,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				TextSize = 11,
 				TextTruncate = Enum.TextTruncate.AtEnd,
@@ -862,7 +840,8 @@ end
 local function rebuildGrid()
 	local info = ROOMS[state.room]
 	local width, height = info.Cols * CELL, info.Rows * CELL
-	gridArea.Size = UDim2.new(1, -16, 0, height + 8)
+	gridArea.CanvasSize = UDim2.fromOffset(width + 8, height + 8)
+	gridArea.Size = UDim2.new(1, -16, 0, math.min(height + 8, 304))
 	gridHolder.Size = UDim2.fromOffset(width, height)
 	gridHolder:ClearAllChildren()
 	cellFrames = {}
@@ -1008,10 +987,16 @@ end
 -- Vista previa 3D en vivo (pixel art real con EditableImage + Texture)
 -- ===========================================================================
 
-destroyPreview = function()
-	if preview.folder then
-		preview.folder:Destroy()
+local function removePreviewFolders()
+	for _, child in ipairs(workspace:GetChildren()) do
+		if child.Name == PREVIEW_FOLDER_NAME or string.match(child.Name, "^" .. PREVIEW_FOLDER_NAME .. "%d+$") then
+			child:Destroy()
+		end
 	end
+end
+
+destroyPreview = function()
+	removePreviewFolders()
 	preview.folder = nil
 	preview.room = nil
 	preview.floorPart = nil
@@ -1035,42 +1020,52 @@ refreshPreviewProps = function()
 	for _, prop in ipairs(state.props[roomName] or {}) do
 		local def = PROP_BY_KIND[prop.Kind]
 		local image = getArtImage(prop.Kind)
-		local editable = getPropEditable(prop.Kind)
-		if def and image and editable then
-			local anchor = Instance.new("Part")
-			anchor.Name = "Prop_" .. prop.Kind
-			anchor.Anchored = true
-			anchor.CanCollide = false
-			anchor.CanQuery = false
-			anchor.CanTouch = false
-			anchor.CastShadow = false
-			anchor.Transparency = 1
-			anchor.Size = Vector3.new(0.2, 0.2, 0.2)
-			anchor.CFrame = CFrame.new(
-				PREVIEW_CENTER.X - half + prop.X * TILE,
-				PREVIEW_CENTER.Y + def.H * TILE * SPRITE_LIFT,
-				PREVIEW_CENTER.Z - half + prop.Z * TILE
-			)
-			anchor.Parent = preview.propsHolder
+		if def and image then
+			-- Una EditableImage propia por prop (compartirla entre varios billboards en
+			-- modo Edit hace que Studio dibuje damero en los pixeles transparentes).
+			local okEd, editable = pcall(function()
+				local assetService = game:GetService("AssetService")
+				local ed = assetService:CreateEditableImage({ Size = Vector2.new(image.width, image.height) })
+				ed:WritePixelsBuffer(Vector2.zero, Vector2.new(image.width, image.height), image.pixels)
+				return ed
+			end)
+			if okEd and editable then
+				local anchor = Instance.new("Part")
+				anchor.Name = "Prop_" .. prop.Kind
+				anchor.Anchored = true
+				anchor.CanCollide = false
+				anchor.CanQuery = false
+				anchor.CanTouch = false
+				anchor.CastShadow = false
+				anchor.Locked = true
+				anchor.Transparency = 1
+				anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+				anchor.CFrame = CFrame.new(
+					PREVIEW_CENTER.X - half + prop.X * TILE,
+					PREVIEW_CENTER.Y + def.H * TILE * SPRITE_LIFT,
+					PREVIEW_CENTER.Z - half + prop.Z * TILE
+				)
+				anchor.Parent = preview.propsHolder
 
-			local billboard = Instance.new("BillboardGui")
-			billboard.Name = "Sprite"
-			billboard.Size = UDim2.fromScale(image.width / PIXELS_PER_STUD, image.height / PIXELS_PER_STUD)
-			billboard.AlwaysOnTop = false
-			billboard.MaxDistance = 500
-			billboard.LightInfluence = 0
-			billboard.Adornee = anchor
-			billboard.Parent = anchor
+				local billboard = Instance.new("BillboardGui")
+				billboard.Name = "Sprite"
+				billboard.Size = UDim2.fromScale(image.width / PIXELS_PER_STUD, image.height / PIXELS_PER_STUD)
+				billboard.AlwaysOnTop = false
+				billboard.MaxDistance = 500
+				billboard.LightInfluence = 0
+				billboard.Adornee = anchor
+				billboard.Parent = anchor
 
-			local label = Instance.new("ImageLabel")
-			label.Name = "Pixels"
-			label.BackgroundTransparency = 1
-			label.BorderSizePixel = 0
-			label.Size = UDim2.fromScale(1, 1)
-			label.Position = UDim2.fromScale(0, 0)
-			label.ImageContent = Content.fromObject(editable)
-			label.ResampleMode = Enum.ResamplerMode.Pixelated
-			label.Parent = billboard
+				local label = Instance.new("ImageLabel")
+				label.Name = "Pixels"
+				label.BackgroundTransparency = 1
+				label.BorderSizePixel = 0
+				label.Size = UDim2.fromScale(1, 1)
+				label.Position = UDim2.fromScale(0, 0)
+				label.ImageContent = Content.fromObject(editable)
+				label.ResampleMode = Enum.ResamplerMode.Pixelated
+				label.Parent = billboard
+			end
 		end
 	end
 end
@@ -1127,6 +1122,7 @@ buildPreview = function()
 	floorPart.CanTouch = false
 	floorPart.CanQuery = true
 	floorPart.CastShadow = false
+	floorPart.Locked = true
 	floorPart.Size = Vector3.new(size, 1, size)
 	floorPart.CFrame = CFrame.new(PREVIEW_CENTER + Vector3.new(0, -0.5, 0))
 	floorPart.Color = Color3.fromRGB(26, 26, 34)
@@ -1197,6 +1193,7 @@ buildPreview = function()
 		wall.CanTouch = false
 		wall.CanQuery = false
 		wall.CastShadow = false
+		wall.Locked = true
 		wall.Size = wallSize
 		wall.CFrame = CFrame.new(position)
 		wall.Color = wallColor
@@ -1244,40 +1241,36 @@ focusPreviewCamera = function()
 	end
 	local info = ROOMS[state.room]
 	local size = info.Cols * TILE
-	local distance = size * 0.95 + 8
-	local target = PREVIEW_CENTER + Vector3.new(0, 2.5, 0)
+	local distance = size + 18
+	local target = PREVIEW_CENTER + Vector3.new(0, 5, 0)
 	local rotation = CFrame.Angles(0, math.rad(45), 0) * CFrame.Angles(math.rad(-42), 0, 0)
 	pcall(function()
+		-- En Studio Edit hace falta Focus ademas de CFrame para que mantenga la orientacion.
+		camera.Focus = CFrame.new(target)
 		camera.CFrame = CFrame.new(target) * rotation * CFrame.new(0, 0, distance)
 	end)
 end
+
+local pluginMouse = plugin:GetMouse()
 
 local function getPreviewCellFromMouse()
 	if not preview.floorPart or not preview.room or mouseOverGui then
 		return nil
 	end
-	local camera = workspace.CurrentCamera
-	if not camera then
+	local target = pluginMouse.Target
+	if target ~= preview.floorPart then
 		return nil
 	end
-	local mouseLoc = UserInputService:GetMouseLocation()
-	local viewport = camera.ViewportSize
-	if mouseLoc.X < 0 or mouseLoc.Y < 0 or mouseLoc.X > viewport.X or mouseLoc.Y > viewport.Y then
+	local hit = pluginMouse.Hit
+	if not hit then
 		return nil
 	end
-	local ray = camera:ViewportPointToRay(mouseLoc.X, mouseLoc.Y)
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { preview.floorPart }
-	local result = workspace:Raycast(ray.Origin, ray.Direction * 4000, params)
-	if not result then
-		return nil
-	end
+	local pos = hit.Position
 	local roomName = preview.room
 	local info = ROOMS[roomName]
 	local half = info.Cols * TILE * 0.5
-	local localX = result.Position.X - (PREVIEW_CENTER.X - half)
-	local localZ = result.Position.Z - (PREVIEW_CENTER.Z - half)
+	local localX = pos.X - (PREVIEW_CENTER.X - half)
+	local localZ = pos.Z - (PREVIEW_CENTER.Z - half)
 	local col = math.floor(localX / TILE) + 1
 	local row = math.floor(localZ / TILE) + 1
 	if col < 1 or col > info.Cols or row < 1 or row > info.Rows then
@@ -1293,7 +1286,7 @@ end
 local toolbar = plugin:CreateToolbar(PLUGIN_TITLE)
 local toggleButton = toolbar:CreateButton("Editor de mapas", "Abrir o cerrar el editor de mapas (piso y props)", "")
 
-local widgetInfo = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, true, false, 640, 840, 560, 600)
+local widgetInfo = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, true, false, 420, 840, 300, 600)
 widget = plugin:CreateDockWidgetPluginGui(WIDGET_ID, widgetInfo)
 widget.Title = PLUGIN_TITLE
 widget.Name = "EditorMapasRPG"
@@ -1340,20 +1333,20 @@ end
 
 addSpacer(0, 4)
 
--- Fila superior: salas a la izquierda, acciones a la derecha.
+-- Fila superior: sala + centrar vista (fila 1); guardar + recargar (fila 2).
 local header = Instance.new("Frame")
 header.Name = "Header"
 header.LayoutOrder = 1
-header.Size = UDim2.new(1, -16, 0, 30)
+header.Size = UDim2.new(1, -16, 0, 64)
 header.BackgroundTransparency = 1
 header.Parent = scroll
 
 for index, roomName in ipairs(ROOM_ORDER) do
 	local button = newButton({
-		Size = UDim2.fromOffset(index == 1 and 80 or 88, 28),
-		Position = UDim2.fromOffset(index == 1 and 0 or 84, 1),
+		Size = UDim2.fromOffset(index == 1 and 72 or 84, 28),
+		Position = UDim2.fromOffset(index == 1 and 0 or 76, 0),
 		Text = roomName,
-		TextSize = 13,
+		TextSize = 12,
 		Parent = header,
 	})
 	roomButtons[roomName] = button
@@ -1362,11 +1355,21 @@ for index, roomName in ipairs(ROOM_ORDER) do
 	end)
 end
 
+local focusButton = newButton({
+	Position = UDim2.fromOffset(164, 0),
+	Size = UDim2.fromOffset(106, 28),
+	Text = "Centrar vista",
+	TextSize = 12,
+	Parent = header,
+})
+focusButton.Activated:Connect(function()
+	focusPreviewCamera()
+end)
+
 local saveButton = newButton({
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, 0, 0, 1),
-	Size = UDim2.fromOffset(116, 28),
-	Text = "Guardar",
+	Position = UDim2.fromOffset(0, 32),
+	Size = UDim2.fromOffset(150, 28),
+	Text = "Guardar ahora",
 	BackgroundColor3 = COLORS.Save,
 	TextColor3 = COLORS.SaveText,
 	TextSize = 13,
@@ -1377,9 +1380,8 @@ saveButton.Activated:Connect(function()
 end)
 
 local reloadButton = newButton({
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -122, 0, 1),
-	Size = UDim2.fromOffset(86, 28),
+	Position = UDim2.fromOffset(156, 32),
+	Size = UDim2.fromOffset(100, 28),
 	Text = "Recargar",
 	TextSize = 12,
 	Parent = header,
@@ -1391,29 +1393,18 @@ reloadButton.Activated:Connect(function()
 	loadFromStudio(true)
 end)
 
-local focusButton = newButton({
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -214, 0, 1),
-	Size = UDim2.fromOffset(102, 28),
-	Text = "Centrar vista",
-	TextSize = 12,
-	Parent = header,
-})
-focusButton.Activated:Connect(function()
-	focusPreviewCamera()
-end)
-
 statusLabel = Instance.new("TextLabel")
 statusLabel.Name = "Status"
 statusLabel.LayoutOrder = 2
-statusLabel.Size = UDim2.new(1, -16, 0, 18)
+statusLabel.Size = UDim2.new(1, -16, 0, 34)
 statusLabel.BackgroundTransparency = 1
 statusLabel.Font = Enum.Font.GothamMedium
-statusLabel.TextSize = 12
+statusLabel.TextSize = 11
+statusLabel.TextWrapped = true
 statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextYAlignment = Enum.TextYAlignment.Top
 statusLabel.TextColor3 = COLORS.Soft
 statusLabel.Text = ""
-statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
 statusLabel.Parent = scroll
 
 -- Pestanas de modo.
@@ -1450,17 +1441,17 @@ end)
 paletteHolder = Instance.new("Frame")
 paletteHolder.Name = "Palette"
 paletteHolder.LayoutOrder = 4
-paletteHolder.Size = UDim2.new(1, -16, 0, 42)
+paletteHolder.Size = UDim2.new(1, -16, 0, 68)
 paletteHolder.BackgroundTransparency = 1
 paletteHolder.Parent = scroll
 
 hintLabel = Instance.new("TextLabel")
 hintLabel.Name = "Hint"
 hintLabel.LayoutOrder = 5
-hintLabel.Size = UDim2.new(1, -16, 0, 32)
+hintLabel.Size = UDim2.new(1, -16, 0, 54)
 hintLabel.BackgroundTransparency = 1
 hintLabel.Font = Enum.Font.GothamMedium
-hintLabel.TextSize = 12
+hintLabel.TextSize = 11
 hintLabel.TextWrapped = true
 hintLabel.TextXAlignment = Enum.TextXAlignment.Left
 hintLabel.TextYAlignment = Enum.TextYAlignment.Top
@@ -1468,66 +1459,73 @@ hintLabel.TextColor3 = COLORS.Soft
 hintLabel.Text = ""
 hintLabel.Parent = scroll
 
--- Area de la grilla 2D (mini-mapa; la grilla en si se centra adentro).
-gridArea = Instance.new("Frame")
+-- Area de la grilla 2D (mini-mapa con scroll propio si el panel es angosto).
+gridArea = Instance.new("ScrollingFrame")
 gridArea.Name = "GridArea"
 gridArea.LayoutOrder = 6
-gridArea.Size = UDim2.new(1, -16, 0, 492)
-gridArea.BackgroundTransparency = 1
+gridArea.Size = UDim2.new(1, -16, 0, 304)
+gridArea.BackgroundColor3 = Color3.fromRGB(12, 14, 20)
+gridArea.BorderSizePixel = 0
+gridArea.ScrollBarThickness = 6
+gridArea.ScrollBarImageColor3 = COLORS.Panel2
+gridArea.AutomaticCanvasSize = Enum.AutomaticSize.None
+gridArea.CanvasSize = UDim2.new(0, 0, 0, 0)
+gridArea.ScrollingDirection = Enum.ScrollingDirection.XY
 gridArea.Parent = scroll
+addCorner(gridArea, 6)
 
 gridHolder = Instance.new("Frame")
 gridHolder.Name = "Grid"
-gridHolder.AnchorPoint = Vector2.new(0.5, 0)
-gridHolder.Position = UDim2.new(0.5, 0, 0, 4)
+gridHolder.Position = UDim2.fromOffset(2, 2)
 gridHolder.BackgroundColor3 = Color3.fromRGB(12, 14, 20)
 gridHolder.BorderSizePixel = 0
 gridHolder.Parent = gridArea
-addCorner(gridHolder, 4)
 
 gridHolder.MouseLeave:Connect(function()
 	paintingButton = nil
 end)
 
 pcall(function()
-	UserInputService.InputBegan:Connect(function(input, gameProcessed)
-		if gameProcessed or mouseOverGui then
+	pluginMouse.Button1Down:Connect(function()
+		if mouseOverGui or not preview.floorPart then
 			return
 		end
-		if not preview.floorPart then
+		local row, col = getPreviewCellFromMouse()
+		if not row then
 			return
 		end
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			local row, col = getPreviewCellFromMouse()
-			if not row then
-				return
-			end
-			if state.mode == "floor" then
-				painting3D = "left"
-			else
-				painting3D = nil
-			end
-			last3DCell = { row, col }
-			applyCell(row, col, "left")
-		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
-			local row, col = getPreviewCellFromMouse()
-			if not row then
-				return
-			end
-			if state.mode == "floor" then
-				painting3D = "right"
-			else
-				painting3D = nil
-			end
-			last3DCell = { row, col }
-			applyCell(row, col, "right")
-		end
+		paintingButton = nil
+		painting3D = state.mode == "floor" and "left" or nil
+		last3DCell = { row, col }
+		applyCell(row, col, "left")
 	end)
+	pluginMouse.Button1Up:Connect(function()
+		painting3D = nil
+		last3DCell = nil
+	end)
+	pluginMouse.Button2Down:Connect(function()
+		if mouseOverGui or not preview.floorPart then
+			return
+		end
+		local row, col = getPreviewCellFromMouse()
+		if not row then
+			return
+		end
+		paintingButton = nil
+		painting3D = state.mode == "floor" and "right" or nil
+		last3DCell = { row, col }
+		applyCell(row, col, "right")
+	end)
+	pluginMouse.Button2Up:Connect(function()
+		painting3D = nil
+		last3DCell = nil
+	end)
+end)
+
+pcall(function()
 	UserInputService.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.MouseButton2 then
 			paintingButton = nil
-			painting3D = nil
-			last3DCell = nil
 		end
 	end)
 end)
@@ -1552,10 +1550,10 @@ end)
 local footer = Instance.new("TextLabel")
 footer.Name = "Footer"
 footer.LayoutOrder = 7
-footer.Size = UDim2.new(1, -16, 0, 30)
+footer.Size = UDim2.new(1, -16, 0, 48)
 footer.BackgroundTransparency = 1
 footer.Font = Enum.Font.GothamMedium
-footer.TextSize = 11
+footer.TextSize = 10
 footer.TextWrapped = true
 footer.TextXAlignment = Enum.TextXAlignment.Left
 footer.TextYAlignment = Enum.TextYAlignment.Top
