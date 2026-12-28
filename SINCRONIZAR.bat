@@ -25,8 +25,9 @@ if not defined PY (
 %PY% "%~dp0tools\studio_mcp.py" sync --save
 if errorlevel 1 (
   echo.
-  echo [ATENCION] La sincronizacion con Studio no termino bien.
-  echo Lee el mensaje de arriba ^(por ejemplo CONFLICTO o FRENADO^) y avisale a OpenCode.
+  echo [ATENCION] La sincronizacion no termino bien.
+  echo Lee el mensaje de arriba ^(CONFLICTO, FRENADO o un Play test corriendo en Studio^).
+  echo Si hay un Play / Team Test abierto en Roblox Studio, paramelo y volve a ejecutar este .bat.
   echo.
   pause
   exit /b 1

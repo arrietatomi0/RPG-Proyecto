@@ -646,7 +646,7 @@ def sync_place(mcp: StudioMCP, save: bool = False, force: bool = False) -> int:
         save_state(studio_id, studio, place)
         print("Todo sincronizado: no hay cambios para subir. Estado base creado.")
         if save:
-            save_version(mcp, studio_id)
+            return 0 if save_version(mcp, studio_id) else 1
         return 0
 
     uploads: list[dict] = []
@@ -722,17 +722,26 @@ def sync_place(mcp: StudioMCP, save: bool = False, force: bool = False) -> int:
     save_state(studio_id, studio, after)
     print(f"Estado base actualizado ({STATE_FILE.name}).")
 
+    exit_code = 0 if not had_errors else 1
     if save:
-        save_version(mcp, studio_id)
-    return 0 if not had_errors else 1
+        if not save_version(mcp, studio_id):
+            exit_code = 1
+    return exit_code
 
 
-def save_version(mcp: StudioMCP, studio_id: str) -> None:
+def save_version(mcp: StudioMCP, studio_id: str) -> bool:
     res = mcp.call("save_place", {
         "studio_id": studio_id,
         "notes": "Sincronizacion rpg-gacha: cambios de src/ aplicados en vivo",
     }, timeout=60)
-    print("Guardar lugar:", result_text(res)[:500] or "ok")
+    text = result_text(res) or ""
+    if '"status":"Saved"' in text or text.startswith("Saved"):
+        print("Guardar lugar:", text[:400])
+        return True
+    print("No se pudo guardar una version nueva del lugar en la nube:")
+    print(" ", text[:500].replace("\n", " "))
+    print("Si hay un Play test / Team Test corriendo en Studio, paramelo y ejecuta de nuevo el sync.")
+    return False
 
 
 if __name__ == "__main__":

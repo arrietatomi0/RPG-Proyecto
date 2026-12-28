@@ -237,6 +237,7 @@ local a partir de `src/` para probar en tu PC; **no** toca el lugar compartido d
 | `status` muestra `Distintos` o `Solo en src/` | Ejecutá `sync --save`. El texto de cada línea indica de dónde vino el cambio (`cambio solo en src/ -> usa 'sync'`, `cambio en Studio (otra PC/agente) -> usa 'pull'`). |
 | `sync` imprime `FRENADO` / `CONFLICTO` | El mismo script cambió en tu `src/` y en Studio. No se pisó ninguno: revisalo con el usuario. Si hay que quedarse con Studio, `pull --force`; si hay que subir lo local, `sync --force`. |
 | `sync` dice `No hay estado base` | Primera vez en esa PC: ejecutá `python tools/studio_mcp.py pull` una vez y después repetí `sync --save`. |
+| `sync --save` dice `No se pudo guardar una version nueva` / `A playtest is running` | En Studio hay un Play o Team Test corriendo: Roblox no deja guardar versión mientras se juega. Pará el test y ejecutá `sync --save` (o `SINCRONIZAR.bat`) de nuevo. Los cambios de código ya se habían aplicado en la sesión, pero falta guardar la versión. |
 | `status` muestra `Solo en Studio` | Ejecutá `pull` para traerlos a `src/`, revisalos y avisá al usuario. |
 | `sync` dice `[error] clase incorrecta` | No lo fuerces. Informá al usuario qué ruta tiene la clase equivocada. |
 | Hay más de un Studio abierto | Cerrá los que no correspondan; el script toma el primer Studio conectado que devuelve `list_roblox_studios` (el nombre aparece en la salida). |
