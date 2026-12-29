@@ -205,7 +205,13 @@ for _, node in ipairs(magoNodes) do
 	elseif node.Id == "mago_hielo_e" then
 		node.Description = "Habilidad E de Hielo (nivel 10): lanza una rueda de escarcha que viaja hacia el cursor y daña a todos los enemigos a su paso."
 	elseif node.Id == "mago_hielo_r" then
-		node.Description = "Habilidad R de Hielo (nivel 20): invoca un estallido de escarcha en el punto del cursor que daña en un área grande."
+		node.Description = "Habilidad R de Hielo (nivel 20): invoca un estallido de escarcha en el punto del cursor que congela y daña en área grande."
+	elseif node.Id == "mago_tierra_q" then
+		node.Description = "Habilidad Q de Tierra (nivel 5): dispara una lanza de piedra hacia el cursor que atraviesa enemigos y los aturde brevemente."
+	elseif node.Id == "mago_tierra_e" then
+		node.Description = "Habilidad E de Tierra (nivel 10): desata un sismo de 3 pulsos en el punto señalado que rompe la armadura enemiga."
+	elseif node.Id == "mago_tierra_r" then
+		node.Description = "Habilidad R de Tierra (nivel 20): invoca al Titán de Roca, aplastando un área masiva con aturdimiento y otorgándote un Escudo de Piedra."
 	end
 end
 

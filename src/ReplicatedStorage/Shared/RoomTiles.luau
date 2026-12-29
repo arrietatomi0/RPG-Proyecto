@@ -1,16 +1,16 @@
 -- Diseño de las salas con los tilesets de assets/intersect/resources/tilesets.
 -- El servidor arma el piso, los muros y los puntos de decoración con estos datos;
 -- el cliente dibuja el pixel art (Shared/Assets/TilesetArt.luau) encima.
--- Los MAPAS de piso y la colocación de props viven en Shared/RoomMaps.luau (los edita
--- el plugin "Editor de mapas RPG" en Studio). Acá están las leyendas de tiles, los
--- muros y las definiciones de props; al final se combinan con RoomMaps.
+-- Salas de la Torre:
+--   * Lobby  -> Ciudadela segura (plaza de piedra y jardín con portales a la Torre)
+--   * Floor1 -> Pradera de los Caídos (el mapa que antes era el vestíbulo)
+--   * Floor2 -> Cripta Musgosa (losas con musgo y ladrillos húmedos)
+--   * Floor3 -> Caverna Abisal (piedra oscura, losas de mazmorra y cristales)
 local RoomTiles = {}
 
 -- Tamaño de un tile en studs: 32 px de tileset dibujados al doble (64 px) a 20 px por stud.
 RoomTiles.TileStuds = 3.2
 
--- Cada muro usa una tira de tiles que se repite a lo ancho:
--- filas de arriba hacia abajo y, en cada fila, los tiles que se alternan.
 RoomTiles.Walls = {
 	Lobby = {
 		Rows = {
@@ -19,32 +19,49 @@ RoomTiles.Walls = {
 			{ "StoneBrickBase", "StoneBrickBase2" },
 		},
 	},
-	Dungeon = {
-		-- Pared temática del Piso 1 (Pixel Crawler Wall_Tiles.png: frente de ladrillos + tope liso).
+	Floor1 = {
+		Rows = {
+			{ "StoneBrickTop", "StoneBrickTop2" },
+			{ "StoneBrick", "StoneBrick2" },
+			{ "StoneBrickBase", "StoneBrickBase2" },
+		},
+	},
+	Floor2 = {
 		Strip = "MossyDungeonWall",
-		-- Tapa del muro: misma textura de ladrillos con musgo del frente (una fila
-		-- de 32 px), repetida a lo largo del muro. TopRotated es la misma tapa
-		-- girada 90° para los muros que corren en Z.
 		Top = "MossyDungeonTop",
 		TopRotated = "MossyDungeonTopRot",
 	},
+	Floor3 = {
+		Strip = "DungeonStoneWall",
+		Top = "DungeonStoneWallTop",
+		TopRotated = "DungeonStoneWallTop",
+	},
 }
 
--- Mapas de piso: una letra por tile, de norte a sur. La leyenda dice qué imagen
--- usa cada letra; si tiene varias, se elige una según la posición del tile.
 RoomTiles.Floors = {
 	Lobby = {
 		Legend = {
-			["."] = { "Grass", "Grass2" }, -- césped
-			["*"] = "GrassFlowers", -- césped con flores
-			["#"] = "Cobble", -- empedrado (plaza y camino al portal)
+			["."] = { "Grass", "Grass2" },
+			["*"] = "GrassFlowers",
+			["#"] = "Cobble",
 		},
 	},
-	Dungeon = {
-		-- Piso: bloque de 64x64 px (2x2 tiles) del tileset que ya conecta consigo
-		-- mismo. El cliente lo repite tal cual en toda la sala para que las juntas
-		-- de las losas se conecten sin cortes y el piso se vea uniforme.
+	Floor1 = {
+		Legend = {
+			["."] = { "Grass", "Grass2" },
+			["*"] = "GrassFlowers",
+			["#"] = "Cobble",
+		},
+	},
+	Floor2 = {
 		ImageSource = "MossyFloorTile",
+	},
+	Floor3 = {
+		Legend = {
+			["."] = "DungeonSlab",
+			["#"] = "DungeonCobble",
+			["*"] = "CaveDirt",
+		},
 	},
 }
 
@@ -83,32 +100,33 @@ RoomTiles.Props = {
 	Ladder = { Image = "Ladder", TilesW = 1, TilesH = 2 },
 }
 
--- Salas en formato pasillo: mismo ancho que antes, más largas.
--- Width = columnas de tiles (X), Length = filas de tiles (Z).
--- Piso 1 = Dungeon (tema Pixel Crawler dungeon) y Piso 2 = Dungeon2 (mismo
--- preset por ahora; se puede cambiar el tema cuando llegue su tileset).
 RoomTiles.Rooms = {
 	Lobby = {
 		Floor = "Lobby",
 		Walls = "Lobby",
+		Width = 24,
+		Length = 22,
+	},
+	Floor1 = {
+		Floor = "Floor1",
+		Walls = "Floor1",
 		Width = 22,
 		Length = 34,
 	},
-	Dungeon = {
-		Floor = "Dungeon",
-		Walls = "Dungeon",
+	Floor2 = {
+		Floor = "Floor2",
+		Walls = "Floor2",
 		Width = 20,
 		Length = 42,
 	},
-	Dungeon2 = {
-		Floor = "Dungeon",
-		Walls = "Dungeon",
+	Floor3 = {
+		Floor = "Floor3",
+		Walls = "Floor3",
 		Width = 20,
 		Length = 42,
 	},
 }
 
--- Combina los mapas y props editados (Shared/RoomMaps.luau) con las definiciones de arriba.
 local okMaps, RoomMaps = pcall(require, script.Parent.RoomMaps)
 if okMaps and type(RoomMaps) == "table" then
 	for preset, rows in (RoomMaps.Floors or {}) do

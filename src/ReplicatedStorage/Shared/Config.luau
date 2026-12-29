@@ -53,11 +53,48 @@ Config.EnemySprite = {
 	Height = 4.8, -- Studs.
 }
 
--- Enemigos. Por ahora son estáticos: no se mueven ni atacan.
--- XpReward: experiencia que da derrotar a cada uno (ver Config.Experience y Shared/Progression).
+-- Enemigos (los datos detallados de IA, élites y jefes viven en Shared/Enemies.luau).
+-- Se mantiene esta tabla por compatibilidad con módulos previos.
 Config.Enemies = {
-	Skeleton = { DisplayName = "Esqueleto", Health = 120, RespawnDelay = 1.5, XpReward = 12 },
-	Orc = { DisplayName = "Orco", Health = 120, RespawnDelay = 1.5, XpReward = 16 },
+	Skeleton = { DisplayName = "Esqueleto", Health = 120, RespawnDelay = 1.5, XpReward = 14 },
+	SkeletonArcher = { DisplayName = "Esqueleto Arquero", Health = 95, RespawnDelay = 1.5, XpReward = 18 },
+	Orc = { DisplayName = "Orco", Health = 165, RespawnDelay = 1.5, XpReward = 22 },
+	OrcShaman = { DisplayName = "Chamán Orco", Health = 135, RespawnDelay = 1.5, XpReward = 28 },
+	BoneLord = { DisplayName = "Señor de Huesos", Health = 680, RespawnDelay = 3.0, XpReward = 140 },
+	OrcWarlord = { DisplayName = "Caudillo Orco", Health = 1050, RespawnDelay = 3.0, XpReward = 240 },
+}
+
+-- Combate general: críticos, defensa y regeneración fuera de combate.
+Config.Combat = {
+	BaseCritChance = 0.06, -- 6% base.
+	BaseCritDamage = 1.65, -- 165% daño en crítico.
+	MaxDefense = 0.70, -- Tope de reducción de daño por defensa (70%).
+	MaxCooldownReduction = 0.55, -- Tope de reducción de enfriamiento (55%).
+	LobbyRegenPerSec = 10, -- Regeneración pasiva de vida en el Lobby.
+}
+
+-- Economía, forja y compra de giros con oro.
+Config.Economy = {
+	StartingGold = 50,
+	SpinGoldCost = 250, -- Precio de 1 giro de raza con oro.
+	MaxUpgradeLevel = 5,
+	UpgradeStatStep = 0.16, -- +16% estadísticas del objeto por cada nivel de forja (+1..+5).
+	UpgradeBaseCost = 60, -- Costo = UpgradeBaseCost * (nivelActual + 1) * multiplicadorRareza.
+}
+
+-- Sonidos de retroalimentación (opcionales; si el ID está vacío no reproduce error).
+Config.Audio = {
+	MasterVolume = 0.45,
+	Sounds = {
+		Swing = "",
+		Cast = "",
+		Hit = "",
+		Crit = "",
+		LevelUp = "",
+		Loot = "",
+		Forge = "",
+		BossWarn = "",
+	},
 }
 
 -- Experiencia y progresión.

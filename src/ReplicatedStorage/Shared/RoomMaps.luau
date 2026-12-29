@@ -1,10 +1,39 @@
--- Mapa de las salas (piso y props colocados). Lo edita el plugin "Editor de mapas RPG"
--- dentro de Roblox Studio, o se puede editar a mano como texto.
--- RoomTiles, WorldService y TilesetRenderer leen estos datos al iniciar Play.
+-- Mapa de las salas (piso y props colocados).
+-- Lobby: nueva plaza segura de la Ciudadela con acceso a los 3 Pisos de la Torre.
+-- Floor1: el antiguo mapa del vestíbulo (Pradera de los Caídos).
+-- Floor2: Cripta Musgosa.
+-- Floor3: Caverna Abisal de piedra y cristales.
 local RoomMaps = {}
 
 RoomMaps.Floors = {
+	-- Nuevo Lobby seguro (24x22): plaza empedrada amplia + jardín con flores y 3 senderos hacia los portales.
 	Lobby = {
+		".*##################*...",
+		"..##################....",
+		"..##################.*..",
+		"..##################....",
+		"....####..####..####....",
+		".*..####..####..####....",
+		"....################..*.",
+		"....################....",
+		"...##################...",
+		"..*##################...",
+		"...##################*..",
+		"...##################...",
+		"....################....",
+		".*..################....",
+		"....################.*..",
+		"......############......",
+		"......############......",
+		"..*...############...*..",
+		"......############......",
+		".....##############.....",
+		".*...##############...*.",
+		".....##############.....",
+	},
+
+	-- Piso 1 (22x34): exactamente el mapa anterior del vestíbulo, ahora como Piso 1 · Pradera de los Caídos.
+	Floor1 = {
 		"*....############.....",
 		".....############*....",
 		".....############.....",
@@ -40,7 +69,9 @@ RoomMaps.Floors = {
 		".....############.....",
 		".....############.....",
 	},
-	Dungeon = {
+
+	-- Piso 2 (20x42): Cripta Musgosa (usa ImageSource = MossyFloorTile continuo).
+	Floor2 = {
 		"12qwaszxqwaszxqwas12",
 		"34erdfcverdfcverdf34",
 		"56qwzxasqwasqwzxas56",
@@ -84,13 +115,108 @@ RoomMaps.Floors = {
 		"12qwaszxqwaszxqwas12",
 		"34erdfcverdfcverdf34",
 	},
+
+	-- Piso 3 (20x42): Caverna Abisal (pasillo central empedrado `#`, losas `.`, tierra de cueva `*`).
+	Floor3 = {
+		"**..############..**",
+		"*...############...*",
+		"....############....",
+		"....############....",
+		"*.....########.....*",
+		"**....########....**",
+		"*.....########.....*",
+		"......########......",
+		".....*########*.....",
+		"......########......",
+		"*.....########.....*",
+		"**....########....**",
+		"*.....########.....*",
+		"......########......",
+		"......########......",
+		"*.....########.....*",
+		"......########......",
+		"**....########....**",
+		"*.....########.....*",
+		"......########......",
+		".....*########*.....",
+		"......########......",
+		"*.....########.....*",
+		"**....########....**",
+		"*.....########.....*",
+		"......########......",
+		"......########......",
+		"*.....########.....*",
+		"......########......",
+		"**....########....**",
+		"*.....########.....*",
+		"......########......",
+		".....*########*.....",
+		"......########......",
+		"*.....########.....*",
+		"**....########....**",
+		"*.....########.....*",
+		"....############....",
+		"....############....",
+		"*...############...*",
+		"**..############..**",
+		"**..############..**",
+	},
 }
 
--- Props quitados temporalmente para testear enemigos y portales sin decoracion.
+-- Decoración atmosférica colocada en bordes sin bloquear el paso ni el combate.
 RoomMaps.Props = {
-	Lobby = {},
-	Dungeon = {},
-	Dungeon2 = {},
+	Lobby = {
+		-- Plaza segura: santuario, pozo, faroles, estatuas de armadura, bancos y pinos en las esquinas
+		{ Kind = "Well", X = 12, Z = 12 },
+		{ Kind = "Lamp", X = 5.5, Z = 6.5 },
+		{ Kind = "Lamp", X = 18.5, Z = 6.5 },
+		{ Kind = "Lamp", X = 6.5, Z = 16.5 },
+		{ Kind = "Lamp", X = 17.5, Z = 16.5 },
+		{ Kind = "ArmorStatue", X = 3.2, Z = 4.2 },
+		{ Kind = "ArmorStatue", X = 20.8, Z = 4.2 },
+		{ Kind = "NoticeBoard", X = 17.5, Z = 12.0 },
+		{ Kind = "Bench", X = 6.5, Z = 12.0 },
+		{ Kind = "Shrine", X = 12.0, Z = 8.2 },
+		{ Kind = "Pine", X = 1.6, Z = 10.5 },
+		{ Kind = "Pine", X = 22.4, Z = 10.5 },
+		{ Kind = "Pine", X = 1.8, Z = 18.5 },
+		{ Kind = "Pine", X = 22.2, Z = 18.5 },
+		{ Kind = "Bush", X = 3.0, Z = 15.0 },
+		{ Kind = "Bush", X = 21.0, Z = 15.0 },
+	},
+	Floor1 = {
+		-- Pradera de los Caídos: árboles y rocas en los márgenes
+		{ Kind = "Pine", X = 2.0, Z = 6.0 },
+		{ Kind = "Pine", X = 20.0, Z = 8.0 },
+		{ Kind = "Boulder", X = 3.0, Z = 14.0 },
+		{ Kind = "TreeSmall", X = 19.5, Z = 18.0 },
+		{ Kind = "Pine", X = 2.2, Z = 23.0 },
+		{ Kind = "Boulder2", X = 19.2, Z = 26.0 },
+		{ Kind = "Bush", X = 3.2, Z = 29.0 },
+		{ Kind = "Bush", X = 18.8, Z = 12.0 },
+	},
+	Floor2 = {
+		-- Cripta Musgosa: columnas, hongos y vasijas en los laterales
+		{ Kind = "Column", X = 2.2, Z = 8.0 },
+		{ Kind = "Column", X = 17.8, Z = 8.0 },
+		{ Kind = "Mushroom", X = 2.6, Z = 15.0 },
+		{ Kind = "Pot", X = 17.6, Z = 17.0 },
+		{ Kind = "Column", X = 2.2, Z = 24.0 },
+		{ Kind = "Column", X = 17.8, Z = 24.0 },
+		{ Kind = "RocksGrey", X = 2.5, Z = 32.0 },
+		{ Kind = "Mushroom", X = 17.5, Z = 34.0 },
+	},
+	Floor3 = {
+		-- Caverna Abisal: cristales morados/azules y estalagmitas en los bordes
+		{ Kind = "CrystalPurple", X = 2.2, Z = 7.0 },
+		{ Kind = "CrystalBlue", X = 17.8, Z = 7.0 },
+		{ Kind = "StalagmitePurple", X = 2.0, Z = 14.0 },
+		{ Kind = "StalagmitePurple", X = 18.0, Z = 16.0 },
+		{ Kind = "CrystalBlue2", X = 2.3, Z = 23.0 },
+		{ Kind = "CrystalPurple2", X = 17.7, Z = 25.0 },
+		{ Kind = "StalagmiteGrey", X = 2.1, Z = 33.0 },
+		{ Kind = "CrystalPurple", X = 17.8, Z = 35.0 },
+	},
 }
 
 return RoomMaps

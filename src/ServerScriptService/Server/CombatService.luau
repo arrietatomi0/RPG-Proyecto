@@ -1,13 +1,12 @@
--- Valida ataque, dash y habilidad en el servidor. El cliente solo pide; aquí se decide.
--- El comportamiento de ataque básico y habilidad depende de la clase elegida (Shared/Classes.luau).
+-- Servidor: valida y ejecuta ataques básicos, dash y habilidades Q/E/R usando
+-- SpellCatalog (6 ramas completas incluyendo Mago de Tierra), StatsService
+-- (críticos, defensa, escudos, pasivas raciales y boons), estados alterados,
+-- economía, botín y ciclo de derrota roguelike.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
 local Config = require(ReplicatedStorage.Shared.Config)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
-local FireSpells = require(ReplicatedStorage.Shared.FireSpells)
-local HieloSpells = require(ReplicatedStorage.Shared.HieloSpells)
-local PaladinSpells = require(ReplicatedStorage.Shared.PaladinSpells)
-local EspadachinSpells = require(ReplicatedStorage.Shared.EspadachinSpells)
-local TanqueSpells = require(ReplicatedStorage.Shared.TanqueSpells)
+local SpellCatalog = require(ReplicatedStorage.Shared.SpellCatalog)
 local Items = require(ReplicatedStorage.Shared.Items)
 local ItemService = require(script.Parent.ItemService)
 local EnemyService = require(script.Parent.EnemyService)
@@ -15,17 +14,21 @@ local WorldService = require(script.Parent.WorldService)
 local RaceService = require(script.Parent.RaceService)
 local ClassService = require(script.Parent.ClassService)
 local ProgressionService = require(script.Parent.ProgressionService)
+local StatsService = require(script.Parent.StatsService)
+local EconomyService = require(script.Parent.EconomyService)
+local QuestService = require(script.Parent.QuestService)
+local TowerService = require(script.Parent.TowerService)
+local ProfileService = require(script.Parent.ProfileService)
 
 local CombatService = {}
 
--- states[Player] = { nextAttack, nextDash, nextAbility, nextAbilityE, nextAbilityR, invulnerableUntil }
 local states: { [Player]: any } = {}
 
 local function now(): number
 	return workspace:GetServerTimeNow()
 end
 
-local function getState(player: Player)
+local function getState(player: Player): any
 	local state = states[player]
 	if not state then
 		state = {
@@ -42,43 +45,19 @@ local function getState(player: Player)
 	return state
 end
 
-local function isFireMage(player: Player): boolean
-	return ClassService.get(player) == FireSpells.ClassId
-		and ProgressionService.getElement(player) == FireSpells.ElementId
-end
-
-local function isIceMage(player: Player): boolean
-	return ClassService.get(player) == HieloSpells.ClassId
-		and ProgressionService.getElement(player) == HieloSpells.ElementId
-end
-
-local function isPaladin(player: Player): boolean
-	return ClassService.get(player) == PaladinSpells.ClassId
-		and ProgressionService.getElement(player) == PaladinSpells.ElementId
-end
-
-local function isEspadachin(player: Player): boolean
-	return ClassService.get(player) == EspadachinSpells.ClassId
-		and ProgressionService.getElement(player) == EspadachinSpells.ElementId
-end
-
-local function isTanque(player: Player): boolean
-	return ClassService.get(player) == TanqueSpells.ClassId
-		and ProgressionService.getElement(player) == TanqueSpells.ElementId
-end
-
--- Punto objetivo a distancia maxima `range` desde `origin` en la direccion de aimPoint.
-local function clampTarget(origin: Vector3, aimPoint: Vector3, range: number): Vector3
-	local offset = aimPoint - origin
-	local flat = Vector3.new(offset.X, 0, offset.Z)
-	if flat.Magnitude > range then
-		flat = flat.Unit * range
-	end
-	return origin + flat
-end
-
 local function sendFeedback(player: Player, payload: { [string]: any })
-	Remotes.get("CombatFeedback"):FireClient(player, payload)
+	if player.Parent then
+		Remotes.get("CombatFeedback"):FireClient(player, payload)
+	end
+end
+
+local function broadcastCast(player: Player, animProfile: string, direction: Vector3)
+	Remotes.get("CombatFeedback"):FireAllClients({
+		kind = "cast",
+		playerId = player.UserId,
+		animProfile = animProfile,
+		direction = direction,
+	})
 end
 
 local function getAliveRoot(player: Player): BasePart?
@@ -100,7 +79,7 @@ local function isFiniteVector3(value: any): boolean
 	end
 	local v = value :: Vector3
 	if v.X ~= v.X or v.Y ~= v.Y or v.Z ~= v.Z then
-		return false -- descarta NaN
+		return false
 	end
 	return math.abs(v.X) < 1e6 and math.abs(v.Y) < 1e6 and math.abs(v.Z) < 1e6
 end
@@ -114,6 +93,21 @@ local function flatDirection(from: Vector3, toPosition: Vector3): Vector3?
 	return flat.Unit
 end
 
+local function clampTarget(origin: Vector3, aimPoint: Vector3, range: number): Vector3
+	local offset = aimPoint - origin
+	local flat = Vector3.new(offset.X, 0, offset.Z)
+	if flat.Magnitude > range then
+		flat = flat.Unit * range
+	end
+	return origin + flat
+end
+
+local function effectiveCooldown(player: Player, baseCooldown: number, isDash: boolean?): number
+	local stats = StatsService.get(player)
+	local cdr = if isDash then (stats.dashCooldownReduction or 0) else (stats.cooldownReduction or 0)
+	return math.max(0.15, baseCooldown * (1 - cdr))
+end
+
 function CombatService.isInvulnerable(player: Player): boolean
 	local state = states[player]
 	if not state then
@@ -124,8 +118,6 @@ end
 
 function CombatService.setupCharacter(player: Player, character: Model)
 	local humanoid = character:WaitForChild("Humanoid") :: Humanoid
-	humanoid.MaxHealth = Config.Player.MaxHealth
-	humanoid.Health = Config.Player.MaxHealth
 	humanoid.WalkSpeed = Config.Player.WalkSpeed
 	humanoid.AutoRotate = false
 	if not Config.Player.JumpEnabled then
@@ -140,15 +132,13 @@ function CombatService.setupCharacter(player: Player, character: Model)
 	state.nextAbilityE = 0
 	state.nextAbilityR = 0
 	state.invulnerableUntil = 0
-	-- Aplica la vida extra de las pasivas de la clase y deja la vida llena.
-	ProgressionService.syncCharacter(player, true)
+	StatsService.recompute(player, true)
 end
 
 function CombatService.removePlayer(player: Player)
 	states[player] = nil
 end
 
--- Modo de pruebas del admin: sin enfriamientos para ataques y habilidades.
 function CombatService.setNoCooldowns(player: Player, enabled: boolean)
 	local state = getState(player)
 	state.noCooldowns = enabled == true
@@ -166,7 +156,6 @@ function CombatService.getNoCooldowns(player: Player): boolean
 	return state ~= nil and state.noCooldowns == true
 end
 
--- Al cambiar de clase se limpian los enfriamientos de ataque y habilidad.
 function CombatService.resetCooldowns(player: Player)
 	local state = states[player]
 	if not state then
@@ -178,7 +167,72 @@ function CombatService.resetCooldowns(player: Player)
 	state.nextAbilityR = 0
 end
 
-local function fireHit(position: Vector3, amount: number, killed: boolean, source: Player, kind: string?)
+local function handleEnemyKill(source: Player, entity: any)
+	if not source or not source.Parent then
+		return
+	end
+	local stats = StatsService.get(source)
+	local profile = ProfileService.get(source)
+	profile.stats.kills = (profile.stats.kills or 0) + 1
+	if entity.isBoss then
+		profile.stats.bossKills = (profile.stats.bossKills or 0) + 1
+	elseif entity.isElite then
+		profile.stats.eliteKills = (profile.stats.eliteKills or 0) + 1
+	end
+	ProfileService.markDirty(source)
+
+	-- Curación al matar (si el jugador posee ese modificador).
+	if (stats.healOnKillPct or 0) > 0 then
+		StatsService.heal(source, math.floor(stats.maxHealth * stats.healOnKillPct + 0.5))
+	end
+
+	-- XP (con bonus racial).
+	local baseXp = entity.xpReward or 14
+	local finalXp = math.floor(baseXp * (1 + (stats.xpBonus or 0)) + 0.5)
+	if finalXp > 0 then
+		ProgressionService.addXp(source, finalXp)
+	end
+
+	-- Oro (con bonus racial).
+	local baseGold = math.random(entity.goldMin or 12, entity.goldMax or 20)
+	local finalGold = math.floor(baseGold * (1 + (stats.goldBonus or 0)) + 0.5)
+	if finalGold > 0 then
+		EconomyService.addGold(source, finalGold, "kill")
+	end
+
+	-- Giro bonus en Jefes.
+	if (entity.spinReward or 0) > 0 then
+		RaceService.grantSpins(source, entity.spinReward, "¡Jefe derrotado! +" .. tostring(entity.spinReward) .. " giro")
+	else
+		RaceService.onDummyDefeated(source)
+	end
+
+	-- Botín de equipo (garantizado en Jefes, mayor chance en Élites).
+	local bonusChance = (stats.dropChanceBonus or 0) + (if entity.isElite then 0.30 else 0)
+	local dropDef = Items.rollDrop(entity.kind, bonusChance, entity.isBoss == true)
+	if dropDef then
+		local granted = ItemService.grantItem(source, dropDef.Id)
+		if granted then
+			sendFeedback(source, { kind = "loot", message = "Botín obtenido: " .. dropDef.Name, rarity = dropDef.Rarity })
+		end
+	end
+
+	-- Misiones.
+	QuestService.record(source, "kill_any", 1)
+	if entity.kind == "Skeleton" or entity.kind == "SkeletonArcher" or entity.kind == "SkeletonCaptain" or entity.kind == "BoneLord" then
+		QuestService.record(source, "kill_skeleton", 1)
+	elseif entity.kind == "Orc" or entity.kind == "OrcShaman" or entity.kind == "OrcWarlord" then
+		QuestService.record(source, "kill_orc", 1)
+	end
+	if entity.isElite then
+		QuestService.record(source, "kill_elite", 1)
+	end
+	if entity.isBoss then
+		QuestService.record(source, "kill_boss", 1)
+	end
+end
+
+local function emitHitFeedback(position: Vector3, amount: number, killed: boolean, source: Player?, kind: string?, crit: boolean?, statusId: string?)
 	local xpReward = 0
 	if killed and kind then
 		local enemyData = (Config.Enemies :: any)[kind]
@@ -191,51 +245,59 @@ local function fireHit(position: Vector3, amount: number, killed: boolean, sourc
 		amount = amount,
 		position = position,
 		killed = killed,
-		source = source.Name,
+		crit = crit == true,
+		status = statusId,
+		source = if source then source.Name else "",
 		xp = xpReward,
 	})
-	if killed then
-		RaceService.onDummyDefeated(source)
-		if xpReward > 0 then
-			ProgressionService.addXp(source, xpReward)
+end
+
+local function applyStatusesOnHit(entity: any, source: Player, spellStatus: any?)
+	if not entity or not entity.alive then
+		return
+	end
+	if spellStatus and math.random() <= (spellStatus.Chance or 1) then
+		EnemyService.applyStatus(entity, spellStatus.Id, spellStatus.Duration, source)
+	end
+	local stats = StatsService.get(source)
+	for _, proc in ipairs(stats.onHitStatuses or {}) do
+		if math.random() <= (proc.Chance or 0.25) then
+			EnemyService.applyStatus(entity, proc.Id, proc.Duration, source)
 		end
-		-- Botin: al matar un enemigo puede caer un objeto al inventario.
-		local dropDef = Items.rollDrop(kind)
-		if dropDef then
-			local granted = ItemService.grantItem(source, dropDef.Id)
-			if granted then
-				sendFeedback(source, { kind = "notice", message = "Objeto obtenido: " .. dropDef.Name })
+	end
+end
+
+local function damageTargets(targets: { any }, baseAmount: number, source: Player, spellStatus: any?, zone: string?, allowDragonProc: boolean?)
+	for _, entity in ipairs(targets) do
+		local rolledDamage, isCrit = StatsService.rollOutgoingDamage(source, baseAmount)
+		local result = EnemyService.applyDamage(entity, rolledDamage, source)
+		if result then
+			emitHitFeedback(result.position, result.amount, result.killed, source, result.kind or entity.kind, isCrit, nil)
+			if result.killed then
+				handleEnemyKill(source, result.entity or entity)
+			else
+				applyStatusesOnHit(entity, source, spellStatus)
+			end
+
+			-- Pasiva Dracónido: cada 4º impacto libera Aliento Dracónico en área.
+			if allowDragonProc ~= false then
+				local dragon = StatsService.registerPlayerHit(source)
+				if dragon then
+					local burstOrigin = entity.hitPart.Position
+					local burstTargets = EnemyService.getTargetsInRadius(burstOrigin, dragon.BurstRadius or 7.5, zone or entity.zone)
+					Remotes.get("CombatFeedback"):FireAllClients({
+						kind = "dragon_breath",
+						position = Vector3.new(burstOrigin.X, 0.2, burstOrigin.Z),
+						radius = dragon.BurstRadius or 7.5,
+					})
+					damageTargets(burstTargets, dragon.BurstDamage or 22, source, { Id = "Burn", Chance = 1, Duration = 3.2 }, zone or entity.zone, false)
+				end
 			end
 		end
 	end
 end
 
-local function damageTargets(targets: { any }, amount: number, source: Player)
-	for _, entity in targets do
-		local result = EnemyService.applyDamage(entity, amount, source)
-		if result then
-			fireHit(result.position, result.amount, result.killed, source, result.kind or entity.kind)
-		end
-	end
-end
-
--- Estadísticas efectivas de un ataque básico con las pasivas de la clase aplicadas.
-local function getBasicStats(basic: any, mods: any): any
-	return {
-		Kind = basic.Kind,
-		Name = basic.Name,
-		Damage = basic.Damage * (mods.damageMult or 1),
-		Cooldown = basic.Cooldown * (mods.cooldownMult or 1),
-		Range = basic.Range * (mods.rangeMult or 1),
-		ArcDegrees = basic.ArcDegrees,
-		ProjectileSpeed = basic.ProjectileSpeed,
-		HitRadius = basic.HitRadius,
-		HitDelay = basic.HitDelay,
-	}
-end
-
--- Proyectil del Mago: viaje simulado en el servidor (sin efectos visuales por ahora).
-local function fireProjectile(player: Player, origin: Vector3, direction: Vector3, basic: any, zone: string)
+local function fireProjectile(player: Player, origin: Vector3, direction: Vector3, basic: any, zone: string, spellStatus: any?)
 	local stepSize = basic.ProjectileSpeed * 0.03
 	local start = origin + Vector3.new(0, 1, 0)
 	local traveled = 0
@@ -247,7 +309,7 @@ local function fireProjectile(player: Player, origin: Vector3, direction: Vector
 		local point = start + direction * traveled
 		local targets = EnemyService.getTargetsInRadius(point, basic.HitRadius, zone)
 		if #targets > 0 then
-			damageTargets({ targets[1] }, basic.Damage, player)
+			damageTargets({ targets[1] }, basic.Damage, player, spellStatus, zone, true)
 			return
 		end
 		task.wait(0.03)
@@ -259,28 +321,27 @@ local function onAttack(player: Player, aimPoint: any)
 	if not root then
 		return
 	end
-	local classData = ClassService.getData(player)
-	if not classData then
+	local classId = ClassService.get(player)
+	if not classId then
 		return
 	end
 	if not isFiniteVector3(aimPoint) then
 		return
 	end
+	local subtypeId = ProgressionService.getElement(player)
+	local branch = SpellCatalog.getBranch(classId, subtypeId)
+	local basicBase = SpellCatalog.getBasic(classId, subtypeId)
+	if not basicBase then
+		return
+	end
 	local mods = ProgressionService.getModifiers(player)
-	local basicBase = if isFireMage(player)
-		then FireSpells.Basic
-		elseif isIceMage(player) then HieloSpells.Basic
-		elseif isPaladin(player) then PaladinSpells.Basic
-		elseif isEspadachin(player) then EspadachinSpells.Basic
-		elseif isTanque(player) then TanqueSpells.Basic
-		else classData.Basic
-	local basic = getBasicStats(basicBase, mods)
+	local cooldown = effectiveCooldown(player, basicBase.Cooldown * (mods.cooldownMult or 1), false)
 	local state = getState(player)
 	local current = now()
 	if not state.noCooldowns and current < state.nextAttack then
 		return
 	end
-	state.nextAttack = current + basic.Cooldown
+	state.nextAttack = current + cooldown
 
 	local direction = flatDirection(root.Position, aimPoint :: Vector3)
 	if not direction then
@@ -288,22 +349,38 @@ local function onAttack(player: Player, aimPoint: any)
 		direction = flatDirection(root.Position, root.Position + look * 5) or Vector3.new(0, 0, -1)
 	end
 
+	broadcastCast(player, SpellCatalog.getBasicAnim(classId, subtypeId), direction)
+
 	local zone = WorldService.getZone(root.Position)
-	if basic.Kind == "Projectile" then
+	local range = basicBase.Range * (mods.rangeMult or 1)
+	local basicStatus = if branch then branch.BasicStatus else basicBase.StatusEffect
+
+	if basicBase.Kind == "Projectile" then
+		local projData = {
+			Damage = basicBase.Damage,
+			Range = range,
+			ProjectileSpeed = basicBase.ProjectileSpeed,
+			HitRadius = basicBase.HitRadius,
+		}
 		task.spawn(function()
-			fireProjectile(player, root.Position, direction, basic, zone)
+			fireProjectile(player, root.Position, direction, projData, zone, basicStatus)
 		end)
 	else
-		local targets = EnemyService.getTargetsInArc(root.Position, direction, basic.Range, basic.ArcDegrees, zone)
-		local hitDelay = basic.HitDelay or 0
+		local hitDelay = basicBase.HitDelay or 0
 		if hitDelay > 0 then
+			local castPos = root.Position
 			task.delay(hitDelay, function()
-				if player.Parent then
-					damageTargets(targets, basic.Damage, player)
+				if not player.Parent then
+					return
 				end
+				local liveRoot = getAliveRoot(player)
+				local origin = if liveRoot then liveRoot.Position else castPos
+				local targets = EnemyService.getTargetsInArc(origin, direction, range, basicBase.ArcDegrees, zone)
+				damageTargets(targets, basicBase.Damage, player, basicStatus, zone, true)
 			end)
 		else
-			damageTargets(targets, basic.Damage, player)
+			local targets = EnemyService.getTargetsInArc(root.Position, direction, range, basicBase.ArcDegrees, zone)
+			damageTargets(targets, basicBase.Damage, player, basicStatus, zone, true)
 		end
 	end
 end
@@ -323,72 +400,94 @@ local function onDash(player: Player)
 		})
 		return
 	end
-	state.nextDash = current + Config.Dash.Cooldown
+	local cd = effectiveCooldown(player, Config.Dash.Cooldown, true)
+	state.nextDash = current + cd
 	state.invulnerableUntil = current + Config.Dash.Invulnerability
 end
 
-local function onAbility(player: Player, aimPoint: any)
+-- Ejecución unificada de cualquier hechizo Q / E / R de cualquiera de las 6 ramas.
+local function castBranchSpell(player: Player, spellKey: string, aimPoint: any)
 	local root = getAliveRoot(player)
 	if not root then
 		return
 	end
-	local classData = ClassService.getData(player)
-	if not classData then
+	local classId = ClassService.get(player)
+	if not classId then
 		return
 	end
-	-- Mago de Fuego: Q = Explosión Ígnea (requiere el nodo Q de Fuego).
-	if isFireMage(player) then
-		local spell = FireSpells.Spells.Q
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "ability", reason = "locked", remaining = 0 })
-			return
-		end
-		if not isFiniteVector3(aimPoint) then
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbility then
-			sendFeedback(player, { kind = "denied", action = "ability", remaining = state.nextAbility - current })
-			return
-		end
-		state.nextAbility = current + spell.Cooldown
-		local target = clampTarget(root.Position, aimPoint :: Vector3, spell.Range)
-		local zone = WorldService.getZone(root.Position)
-		task.delay(spell.Delay or 0, function()
-			if not player.Parent then
-				return
-			end
-			local liveRoot = getAliveRoot(player)
-			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-				return
-			end
-			local targets = EnemyService.getTargetsInRadius(target, spell.Radius, zone)
-			damageTargets(targets, spell.Damage, player)
-		end)
+	local subtypeId = ProgressionService.getElement(player)
+	local branch = SpellCatalog.getBranch(classId, subtypeId)
+	local spell = SpellCatalog.getSpell(classId, subtypeId, spellKey)
+	if not spell then
 		return
 	end
 
-	-- Mago de Hielo: Q = Lanzas de Escarcha (varios impactos en el área señalada).
-	if isIceMage(player) then
-		local spell = HieloSpells.Spells.Q
+	local cdField = if spellKey == "E" then "nextAbilityE" elseif spellKey == "R" then "nextAbilityR" else "nextAbility"
+	local actionKey = if spellKey == "E" then "e" elseif spellKey == "R" then "r" else "ability"
+
+	-- Verificar desbloqueo del nodo en el árbol.
+	if spell.NodeId then
 		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "ability", reason = "locked", remaining = 0 })
+			sendFeedback(player, { kind = "denied", action = actionKey, reason = "locked", remaining = 0 })
 			return
 		end
-		if not isFiniteVector3(aimPoint) then
+	else
+		local mods = ProgressionService.getModifiers(player)
+		if not mods.abilityUnlocked then
+			sendFeedback(player, { kind = "denied", action = actionKey, reason = "locked", remaining = 0 })
 			return
 		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbility then
-			sendFeedback(player, { kind = "denied", action = "ability", remaining = state.nextAbility - current })
-			return
-		end
-		state.nextAbility = current + spell.Cooldown
-		local target = clampTarget(root.Position, aimPoint :: Vector3, spell.Range)
-		local zone = WorldService.getZone(root.Position)
-		for _, hit in spell.Hits do
+	end
+
+	local state = getState(player)
+	local current = now()
+	if not state.noCooldowns and current < state[cdField] then
+		sendFeedback(player, { kind = "denied", action = actionKey, remaining = state[cdField] - current })
+		return
+	end
+	state[cdField] = current + effectiveCooldown(player, spell.Cooldown, false)
+
+	local start = root.Position
+	local validAim = if isFiniteVector3(aimPoint) then (aimPoint :: Vector3) else (start + root.CFrame.LookVector * (spell.Range or 10))
+	local direction = flatDirection(start, validAim) or flatDirection(start, start + root.CFrame.LookVector * 5) or Vector3.new(0, 0, -1)
+	local zone = WorldService.getZone(start)
+
+	broadcastCast(player, SpellCatalog.getSpellAnim(classId, subtypeId, spellKey), direction)
+
+	-- Auto-curaciones y escudos de rama/hechizo (Paladín, Tanque, Mago de Tierra).
+	if branch and branch.SpellHeal and branch.SpellHeal[spellKey] then
+		StatsService.heal(player, branch.SpellHeal[spellKey])
+	end
+	if branch and branch.SpellShield and branch.SpellShield[spellKey] then
+		StatsService.grantShield(player, branch.SpellShield[spellKey], 7.0)
+	end
+	if spell.SelfShield and spell.SelfShield > 0 then
+		StatsService.grantShield(player, spell.SelfShield, spell.SelfShieldDuration or 7.0)
+	end
+
+	local spellStatus = spell.StatusEffect or (if branch and branch.SpellStatus then branch.SpellStatus[spellKey] else nil)
+	local kind = spell.Kind
+
+	if kind == "Vortex" then
+		local target = clampTarget(start, validAim, spell.Range)
+		task.spawn(function()
+			local ticks = math.max(1, math.floor(spell.Duration / spell.TickInterval + 0.001))
+			for _ = 1, ticks do
+				if not player.Parent then
+					return
+				end
+				local liveRoot = getAliveRoot(player)
+				if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
+					return
+				end
+				local targets = EnemyService.getTargetsInRadius(target, spell.Radius, zone)
+				damageTargets(targets, spell.Damage, player, spellStatus, zone, true)
+				task.wait(spell.TickInterval)
+			end
+		end)
+	elseif spell.Hits then
+		local target = clampTarget(start, validAim, spell.Range)
+		for _, hit in ipairs(spell.Hits) do
 			task.delay(hit.Time, function()
 				if not player.Parent then
 					return
@@ -398,86 +497,23 @@ local function onAbility(player: Player, aimPoint: any)
 					return
 				end
 				local targets = EnemyService.getTargetsInRadius(target, hit.Radius or spell.Radius, zone)
-				damageTargets(targets, hit.Damage, player)
+				damageTargets(targets, hit.Damage, player, spellStatus, zone, true)
 			end)
 		end
-		return
-	end
-
-	-- Tanque: Q = Grito de Guerra (onda de 360° alrededor del jugador).
-	if isTanque(player) then
-		local spell = TanqueSpells.Spells.Q
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "ability", reason = "locked", remaining = 0 })
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbility then
-			sendFeedback(player, { kind = "denied", action = "ability", remaining = state.nextAbility - current })
-			return
-		end
-		state.nextAbility = current + spell.Cooldown
-		local zone = WorldService.getZone(root.Position)
-		task.delay(spell.Delay or 0, function()
-			if not player.Parent then
-				return
-			end
-			-- La onda sigue al jugador: se mide desde su posición en el impacto.
-			local liveRoot = getAliveRoot(player)
-			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-				return
-			end
-			local targets = EnemyService.getTargetsInRadius(liveRoot.Position, spell.Radius, zone)
-			damageTargets(targets, spell.Damage, player)
-		end)
-		return
-	end
-
-	-- Espadachin: Q = Tornado de Filos (viaja delante del jugador hacia el cursor).
-	if isEspadachin(player) then
-		local spell = EspadachinSpells.Spells.Q
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "ability", reason = "locked", remaining = 0 })
-			return
-		end
-		if not isFiniteVector3(aimPoint) then
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbility then
-			sendFeedback(player, { kind = "denied", action = "ability", remaining = state.nextAbility - current })
-			return
-		end
-		state.nextAbility = current + spell.Cooldown
-
-		local start = root.Position
-		local direction = flatDirection(start, aimPoint :: Vector3)
-		if not direction then
-			local look = root.CFrame.LookVector
-			direction = flatDirection(start, start + look * 5) or Vector3.new(0, 0, -1)
-		end
-		local offset = (aimPoint :: Vector3) - start
+	elseif kind == "Tornado" or kind == "FrostWheel" or kind == "EarthLance" then
+		local offset = validAim - start
 		local flat = Vector3.new(offset.X, 0, offset.Z)
 		local dist = math.min(flat.Magnitude, spell.Range)
-		local startDist = spell.StartOffset
-		local endDist = math.max(startDist, dist)
+		local startDist = spell.StartOffset or 2.0
+		local endDist = math.max(startDist + 2.0, dist)
 		local pointA = start + direction * startDist
 		local pointB = start + direction * endDist
 		local pathLength = (pointB - pointA).Magnitude
-		local zone = WorldService.getZone(start)
-
-		-- Cada enemigo del recorrido recibe el golpe cuando el tornado pasa por su
-		-- posición (mismo instante que el avance visible en la animación).
-		local targets = EnemyService.getTargetsInSegment(pointA, pointB, spell.HitRadius, zone)
-		for _, entity in targets do
+		local targets = EnemyService.getTargetsInSegment(pointA, pointB, spell.HitRadius or 2.8, zone)
+		for _, entity in ipairs(targets) do
 			local pos = entity.hitPart.Position
-			local tFrac = 0
-			if pathLength > 0.001 then
-				tFrac = math.clamp(((pos - pointA):Dot(direction)) / pathLength, 0, 1)
-			end
-			local hitTime = spell.TravelStart + tFrac * spell.TravelDuration
+			local tFrac = if pathLength > 0.001 then math.clamp(((pos - pointA):Dot(direction)) / pathLength, 0, 1) else 0
+			local hitTime = (spell.TravelStart or 0.15) + tFrac * (spell.TravelDuration or 0.6)
 			local targetEntity = entity
 			task.delay(hitTime, function()
 				if not player.Parent then
@@ -487,28 +523,35 @@ local function onAbility(player: Player, aimPoint: any)
 				if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
 					return
 				end
-				damageTargets({ targetEntity }, spell.Damage, player)
+				damageTargets({ targetEntity }, spell.Damage, player, spellStatus, zone, true)
 			end)
 		end
-		return
-	end
-
-	-- Paladin: Q = Tajo Circular (área alrededor del personaje, igual radio que el Golpe Giratorio).
-	if isPaladin(player) then
-		local spell = PaladinSpells.Spells.Q
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "ability", reason = "locked", remaining = 0 })
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbility then
-			sendFeedback(player, { kind = "denied", action = "ability", remaining = state.nextAbility - current })
-			return
-		end
-		state.nextAbility = current + spell.Cooldown
-		local castPosition = root.Position
-		local zone = WorldService.getZone(castPosition)
+	elseif kind == "Charge" then
+		local finish = start + direction * spell.Distance
+		task.delay(spell.HitDelay or 0.25, function()
+			if not player.Parent then
+				return
+			end
+			local liveRoot = getAliveRoot(player)
+			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
+				return
+			end
+			local targets = EnemyService.getTargetsInSegment(start, finish, spell.Width or 2.4, zone)
+			damageTargets(targets, spell.Damage, player, spellStatus, zone, true)
+		end)
+	elseif kind == "TitanStomp" then
+		task.delay(spell.Delay or 0.34, function()
+			if not player.Parent then
+				return
+			end
+			local liveRoot = getAliveRoot(player)
+			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
+				return
+			end
+			local targets = EnemyService.getTargetsInArc(liveRoot.Position, direction, spell.Range, spell.ArcDegrees or 180, zone)
+			damageTargets(targets, spell.Damage, player, spellStatus, zone, true)
+		end)
+	elseif kind == "WarCry" or kind == "TitanShield" or kind == "Spin" then
 		task.delay(spell.Delay or 0, function()
 			if not player.Parent then
 				return
@@ -517,49 +560,12 @@ local function onAbility(player: Player, aimPoint: any)
 			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
 				return
 			end
-			local targets = EnemyService.getTargetsInRadius(castPosition, spell.Radius, zone)
-			damageTargets(targets, spell.Damage, player)
+			local targets = EnemyService.getTargetsInRadius(liveRoot.Position, spell.Radius, zone)
+			damageTargets(targets, spell.Damage, player, spellStatus, zone, true)
 		end)
-		return
-	end
-
-	local mods = ProgressionService.getModifiers(player)
-	if not mods.abilityUnlocked then
-		sendFeedback(player, {
-			kind = "denied",
-			action = "ability",
-			reason = "locked",
-			remaining = 0,
-		})
-		return
-	end
-	local ability = classData.Ability
-	local state = getState(player)
-	local current = now()
-	if not state.noCooldowns and current < state.nextAbility then
-		sendFeedback(player, {
-			kind = "denied",
-			action = "ability",
-			remaining = state.nextAbility - current,
-		})
-		return
-	end
-	state.nextAbility = current + ability.Cooldown
-
-	local zone = WorldService.getZone(root.Position)
-	if ability.Kind == "Meteor" then
-		if not isFiniteVector3(aimPoint) then
-			return
-		end
-		local offset = (aimPoint :: Vector3) - root.Position
-		local flat = Vector3.new(offset.X, 0, offset.Z)
-		if flat.Magnitude > ability.Range then
-			flat = flat.Unit * ability.Range
-		end
-		local target = root.Position + flat
-
-		-- Sin gráficos por ahora: tras un breve delay el impacto daña el área señalada.
-		task.delay(ability.Delay, function()
+	elseif kind == "Circle" then
+		local castPos = start
+		task.delay(spell.Delay or 0, function()
 			if not player.Parent then
 				return
 			end
@@ -567,410 +573,76 @@ local function onAbility(player: Player, aimPoint: any)
 			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
 				return
 			end
-			local targets = EnemyService.getTargetsInRadius(target, ability.Radius, zone)
-			damageTargets(targets, ability.Damage, player)
+			local targets = EnemyService.getTargetsInRadius(castPos, spell.Radius, zone)
+			damageTargets(targets, spell.Damage, player, spellStatus, zone, true)
 		end)
 	else
-		local targets = EnemyService.getTargetsInRadius(root.Position, ability.Radius, zone)
-		damageTargets(targets, ability.Damage, player)
+		-- Explosión / Meteor / GiantSword / IceShatter / EarthTitan: área en el punto objetivo.
+		local target = clampTarget(start, validAim, spell.Range or 24)
+		task.delay(spell.Delay or 0, function()
+			if not player.Parent then
+				return
+			end
+			local liveRoot = getAliveRoot(player)
+			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
+				return
+			end
+			local targets = EnemyService.getTargetsInRadius(target, spell.Radius or 6, zone)
+			damageTargets(targets, spell.Damage, player, spellStatus, zone, true)
+		end)
 	end
 end
 
--- Mago de Fuego: E = Vórtice de Fuego (daño por ticks en el área).
--- Paladin: E = Embestida (carga hacia el cursor que daña a los enemigos del recorrido).
-local function onAbilityE(player: Player, aimPoint: any)
-	local root = getAliveRoot(player)
-	if not root then
-		return
+-- Daño recibido por el jugador desde enemigos (respeta Dash i-frames, Defensa, Escudo y Deidad).
+local function onPlayerHitByEnemy(player: Player, rawDamage: number, hitPos: Vector3, _enemy: any): boolean
+	if not player.Parent then
+		return false
 	end
+	if CombatService.isInvulnerable(player) then
+		sendFeedback(player, { kind = "dodged", position = hitPos })
+		return false
+	end
+	local hpLost, absorbed, saved = StatsService.applyIncomingDamage(player, rawDamage)
+	sendFeedback(player, {
+		kind = "player_hit",
+		amount = hpLost,
+		absorbed = absorbed,
+		saved = saved,
+	})
 
-	-- Mago de Hielo: E = Rueda de Escarcha (viaja hacia el cursor dañando a su paso).
-	if isIceMage(player) then
-		local spell = HieloSpells.Spells.E
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "e", reason = "locked", remaining = 0 })
-			return
-		end
-		if not isFiniteVector3(aimPoint) then
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbilityE then
-			sendFeedback(player, { kind = "denied", action = "e", remaining = state.nextAbilityE - current })
-			return
-		end
-		state.nextAbilityE = current + spell.Cooldown
-
-		local start = root.Position
-		local direction = flatDirection(start, aimPoint :: Vector3)
-		if not direction then
-			local look = root.CFrame.LookVector
-			direction = flatDirection(start, start + look * 5) or Vector3.new(0, 0, -1)
-		end
-		local offset = (aimPoint :: Vector3) - start
-		local flat = Vector3.new(offset.X, 0, offset.Z)
-		local dist = math.min(flat.Magnitude, spell.Range)
-		local startDist = spell.StartOffset
-		local endDist = math.max(startDist, dist)
-		local pointA = start + direction * startDist
-		local pointB = start + direction * endDist
-		local pathLength = (pointB - pointA).Magnitude
-		local zone = WorldService.getZone(start)
-		local targets = EnemyService.getTargetsInSegment(pointA, pointB, spell.HitRadius, zone)
-		for _, entity in targets do
-			local pos = entity.hitPart.Position
-			local tFrac = 0
-			if pathLength > 0.001 then
-				tFrac = math.clamp(((pos - pointA):Dot(direction)) / pathLength, 0, 1)
-			end
-			local hitTime = spell.TravelStart + tFrac * spell.TravelDuration
-			local targetEntity = entity
-			task.delay(hitTime, function()
-				if not player.Parent then
-					return
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.Health <= 0 then
+		-- Derrota en la Torre: restaurar vida y volver al Lobby seguro sin perder progreso.
+		TowerService.onPlayerDied(player)
+		task.delay(0.25, function()
+			if player.Parent and player.Character then
+				local liveHum = player.Character:FindFirstChildOfClass("Humanoid")
+				if liveHum then
+					StatsService.recompute(player, true)
 				end
-				local liveRoot = getAliveRoot(player)
-				if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-					return
-				end
-				damageTargets({ targetEntity }, spell.Damage, player)
-			end)
-		end
-		return
-	end
-
-	-- Tanque: E = Pisotón Titánico (abanico de 180° hacia el cursor, siguiendo al jugador).
-	if isTanque(player) then
-		local spell = TanqueSpells.Spells.E
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "e", reason = "locked", remaining = 0 })
-			return
-		end
-		if not isFiniteVector3(aimPoint) then
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbilityE then
-			sendFeedback(player, { kind = "denied", action = "e", remaining = state.nextAbilityE - current })
-			return
-		end
-		state.nextAbilityE = current + spell.Cooldown
-
-		local start = root.Position
-		local direction = flatDirection(start, aimPoint :: Vector3)
-		if not direction then
-			local look = root.CFrame.LookVector
-			direction = flatDirection(start, start + look * 5) or Vector3.new(0, 0, -1)
-		end
-		local zone = WorldService.getZone(start)
-		task.delay(spell.Delay or 0, function()
-			if not player.Parent then
-				return
+				WorldService.sendPlayerToLobby(player)
 			end
-			local liveRoot = getAliveRoot(player)
-			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-				return
-			end
-			local targets = EnemyService.getTargetsInArc(liveRoot.Position, direction, spell.Range, spell.ArcDegrees, zone)
-			damageTargets(targets, spell.Damage, player)
-		end)
-		return
-	end
-
-	if isEspadachin(player) then
-		local spell = EspadachinSpells.Spells.E
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "e", reason = "locked", remaining = 0 })
-			return
-		end
-		if not isFiniteVector3(aimPoint) then
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbilityE then
-			sendFeedback(player, { kind = "denied", action = "e", remaining = state.nextAbilityE - current })
-			return
-		end
-		state.nextAbilityE = current + spell.Cooldown
-
-		local target = clampTarget(root.Position, aimPoint :: Vector3, spell.Range)
-		local zone = WorldService.getZone(root.Position)
-		for _, hit in spell.Hits do
-			task.delay(hit.Time, function()
-				if not player.Parent then
-					return
-				end
-				local liveRoot = getAliveRoot(player)
-				if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-					return
-				end
-				local targets = EnemyService.getTargetsInRadius(target, hit.Radius or spell.Radius, zone)
-				damageTargets(targets, hit.Damage, player)
-			end)
-		end
-		return
-	end
-
-	if isPaladin(player) then
-		local spell = PaladinSpells.Spells.E
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "e", reason = "locked", remaining = 0 })
-			return
-		end
-		if not isFiniteVector3(aimPoint) then
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbilityE then
-			sendFeedback(player, { kind = "denied", action = "e", remaining = state.nextAbilityE - current })
-			return
-		end
-		state.nextAbilityE = current + spell.Cooldown
-
-		local start = root.Position
-		local direction = flatDirection(start, aimPoint :: Vector3)
-		if not direction then
-			local look = root.CFrame.LookVector
-			direction = flatDirection(start, start + look * 5) or Vector3.new(0, 0, -1)
-		end
-		local finish = start + direction * spell.Distance
-		local zone = WorldService.getZone(start)
-		task.delay(spell.HitDelay or 0, function()
-			if not player.Parent then
-				return
-			end
-			local liveRoot = getAliveRoot(player)
-			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-				return
-			end
-			local targets = EnemyService.getTargetsInSegment(start, finish, spell.Width, zone)
-			damageTargets(targets, spell.Damage, player)
-		end)
-		return
-	end
-
-	if not isFireMage(player) then
-		return
-	end
-	local spell = FireSpells.Spells.E
-	if not ProgressionService.hasNode(player, spell.NodeId) then
-		sendFeedback(player, { kind = "denied", action = "e", reason = "locked", remaining = 0 })
-		return
-	end
-	if not isFiniteVector3(aimPoint) then
-		return
-	end
-	local state = getState(player)
-	local current = now()
-	if not state.noCooldowns and current < state.nextAbilityE then
-		sendFeedback(player, { kind = "denied", action = "e", remaining = state.nextAbilityE - current })
-		return
-	end
-	state.nextAbilityE = current + spell.Cooldown
-
-	local target = clampTarget(root.Position, aimPoint :: Vector3, spell.Range)
-	local zone = WorldService.getZone(root.Position)
-	task.spawn(function()
-		local ticks = math.max(1, math.floor(spell.Duration / spell.TickInterval + 0.001))
-		for _ = 1, ticks do
-			if not player.Parent then
-				return
-			end
-			local liveRoot = getAliveRoot(player)
-			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-				return
-			end
-			local targets = EnemyService.getTargetsInRadius(target, spell.Radius, zone)
-			damageTargets(targets, spell.Damage, player)
-			task.wait(spell.TickInterval)
-		end
-	end)
-end
-
--- Mago de Fuego: R = Cataclismo Estelar (golpes en los momentos de impacto de la animación).
--- Paladin: R = Espada Gigante (cae al frente y explota en un área grande).
-local function onAbilityR(player: Player, aimPoint: any)
-	local root = getAliveRoot(player)
-	if not root then
-		return
-	end
-
-	-- Mago de Hielo: R = Estallido de Escarcha (explosión en el punto del cursor).
-	if isIceMage(player) then
-		local spell = HieloSpells.Spells.R
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "r", reason = "locked", remaining = 0 })
-			return
-		end
-		if not isFiniteVector3(aimPoint) then
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbilityR then
-			sendFeedback(player, { kind = "denied", action = "r", remaining = state.nextAbilityR - current })
-			return
-		end
-		state.nextAbilityR = current + spell.Cooldown
-		local target = clampTarget(root.Position, aimPoint :: Vector3, spell.Range)
-		local zone = WorldService.getZone(root.Position)
-		task.delay(spell.Delay or 0, function()
-			if not player.Parent then
-				return
-			end
-			local liveRoot = getAliveRoot(player)
-			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-				return
-			end
-			local targets = EnemyService.getTargetsInRadius(target, spell.Radius, zone)
-			damageTargets(targets, spell.Damage, player)
-		end)
-		return
-	end
-
-	-- Tanque: R = Escudos Titánicos (caen alrededor del jugador; al impactar quedan fijos en ese punto).
-	if isTanque(player) then
-		local spell = TanqueSpells.Spells.R
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "r", reason = "locked", remaining = 0 })
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbilityR then
-			sendFeedback(player, { kind = "denied", action = "r", remaining = state.nextAbilityR - current })
-			return
-		end
-		state.nextAbilityR = current + spell.Cooldown
-		local zone = WorldService.getZone(root.Position)
-		task.delay(spell.Delay or 0, function()
-			if not player.Parent then
-				return
-			end
-			local liveRoot = getAliveRoot(player)
-			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-				return
-			end
-			local targets = EnemyService.getTargetsInRadius(liveRoot.Position, spell.Radius, zone)
-			damageTargets(targets, spell.Damage, player)
-		end)
-		return
-	end
-
-	if isEspadachin(player) then
-		local spell = EspadachinSpells.Spells.R
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "r", reason = "locked", remaining = 0 })
-			return
-		end
-		if not isFiniteVector3(aimPoint) then
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbilityR then
-			sendFeedback(player, { kind = "denied", action = "r", remaining = state.nextAbilityR - current })
-			return
-		end
-		state.nextAbilityR = current + spell.Cooldown
-
-		local target = clampTarget(root.Position, aimPoint :: Vector3, spell.Range)
-		local zone = WorldService.getZone(root.Position)
-		for _, hit in spell.Hits do
-			task.delay(hit.Time, function()
-				if not player.Parent then
-					return
-				end
-				local liveRoot = getAliveRoot(player)
-				if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-					return
-				end
-				local targets = EnemyService.getTargetsInRadius(target, hit.Radius or spell.Radius, zone)
-				damageTargets(targets, hit.Damage, player)
-			end)
-		end
-		return
-	end
-
-	if isPaladin(player) then
-		local spell = PaladinSpells.Spells.R
-		if not ProgressionService.hasNode(player, spell.NodeId) then
-			sendFeedback(player, { kind = "denied", action = "r", reason = "locked", remaining = 0 })
-			return
-		end
-		if not isFiniteVector3(aimPoint) then
-			return
-		end
-		local state = getState(player)
-		local current = now()
-		if not state.noCooldowns and current < state.nextAbilityR then
-			sendFeedback(player, { kind = "denied", action = "r", remaining = state.nextAbilityR - current })
-			return
-		end
-		state.nextAbilityR = current + spell.Cooldown
-
-		local target = clampTarget(root.Position, aimPoint :: Vector3, spell.Range)
-		local zone = WorldService.getZone(root.Position)
-		task.delay(spell.Delay or 0, function()
-			if not player.Parent then
-				return
-			end
-			local liveRoot = getAliveRoot(player)
-			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-				return
-			end
-			local targets = EnemyService.getTargetsInRadius(target, spell.Radius, zone)
-			damageTargets(targets, spell.Damage, player)
-		end)
-		return
-	end
-
-	if not isFireMage(player) then
-		return
-	end
-	local spell = FireSpells.Spells.R
-	if not ProgressionService.hasNode(player, spell.NodeId) then
-		sendFeedback(player, { kind = "denied", action = "r", reason = "locked", remaining = 0 })
-		return
-	end
-	if not isFiniteVector3(aimPoint) then
-		return
-	end
-	local state = getState(player)
-	local current = now()
-	if not state.noCooldowns and current < state.nextAbilityR then
-		sendFeedback(player, { kind = "denied", action = "r", remaining = state.nextAbilityR - current })
-		return
-	end
-	state.nextAbilityR = current + spell.Cooldown
-
-	local target = clampTarget(root.Position, aimPoint :: Vector3, spell.Range)
-	local zone = WorldService.getZone(root.Position)
-	for _, hit in spell.Hits do
-		task.delay(hit.Time, function()
-			if not player.Parent then
-				return
-			end
-			local liveRoot = getAliveRoot(player)
-			if not liveRoot or WorldService.getZone(liveRoot.Position) ~= zone then
-				return
-			end
-			local targets = EnemyService.getTargetsInRadius(target, hit.Radius or spell.Radius, zone)
-			damageTargets(targets, hit.Damage, player)
 		end)
 	end
+	return hpLost > 0 or absorbed > 0
 end
 
 function CombatService.start()
+	EnemyService.setPlayerHitHandler(onPlayerHitByEnemy)
+	EnemyService.setDamageFeedbackHandler(emitHitFeedback)
+
 	Remotes.get("Attack").OnServerEvent:Connect(onAttack)
 	Remotes.get("Dash").OnServerEvent:Connect(onDash)
-	Remotes.get("Ability").OnServerEvent:Connect(onAbility)
-	Remotes.get("AbilityE").OnServerEvent:Connect(onAbilityE)
-	Remotes.get("AbilityR").OnServerEvent:Connect(onAbilityR)
+	Remotes.get("Ability").OnServerEvent:Connect(function(player, aimPoint)
+		castBranchSpell(player, "Q", aimPoint)
+	end)
+	Remotes.get("AbilityE").OnServerEvent:Connect(function(player, aimPoint)
+		castBranchSpell(player, "E", aimPoint)
+	end)
+	Remotes.get("AbilityR").OnServerEvent:Connect(function(player, aimPoint)
+		castBranchSpell(player, "R", aimPoint)
+	end)
 end
 
 return CombatService

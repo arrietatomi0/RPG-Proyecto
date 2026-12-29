@@ -1,19 +1,30 @@
--- Servidor: guarda la clase elegida por cada jugador.
-local Players = game:GetService("Players")
+-- Servidor: guarda la clase elegida por cada jugador (persistida en ProfileService)
+-- y replica el atributo ClassId para que todos los clientes dibujen su sprite y arma.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Classes = require(ReplicatedStorage.Shared.Classes)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local ProfileService = require(script.Parent.ProfileService)
 
 local ClassService = {}
 
--- selected[Player] = "Guerrero" | "Mago" | nil (sin elegir todavía).
-local selected: { [Player]: string } = {}
+local onChangedCallbacks: { (Player, string) -> () } = {}
+
+function ClassService.onChanged(fn: (Player, string) -> ())
+	table.insert(onChangedCallbacks, fn)
+end
+
+local function syncAttribute(player: Player, classId: string?)
+	player:SetAttribute("ClassId", classId or "")
+end
 
 local function sendState(player: Player)
-	if player.Parent then
-		Remotes.get("ClassState"):FireClient(player, { classId = selected[player] })
+	if not player.Parent then
+		return
 	end
+	local profile = ProfileService.get(player)
+	syncAttribute(player, profile.classId)
+	Remotes.get("ClassState"):FireClient(player, { classId = profile.classId })
 end
 
 local function onChoose(player: Player, classId: any)
@@ -21,36 +32,35 @@ local function onChoose(player: Player, classId: any)
 	if not classData then
 		return
 	end
-	selected[player] = classData.Id
+	local profile = ProfileService.get(player)
+	profile.classId = classData.Id
+	ProfileService.markDirty(player)
 	sendState(player)
+	for _, fn in ipairs(onChangedCallbacks) do
+		fn(player, classData.Id)
+	end
 	print(string.format("[Clase] %s eligió %s", player.Name, classData.Name))
 end
 
 function ClassService.get(player: Player): string?
-	return selected[player]
+	local profile = ProfileService.get(player)
+	return profile.classId
 end
 
 function ClassService.getData(player: Player): any
-	return Classes.get(selected[player])
+	return Classes.get(ClassService.get(player))
 end
 
 function ClassService.isChosen(player: Player): boolean
-	return selected[player] ~= nil
+	return ClassService.get(player) ~= nil
+end
+
+function ClassService.setupPlayer(player: Player)
+	sendState(player)
 end
 
 function ClassService.start()
 	Remotes.get("ChooseClass").OnServerEvent:Connect(onChoose)
-
-	Players.PlayerAdded:Connect(function(player)
-		sendState(player)
-	end)
-	for _, player in Players:GetPlayers() do
-		sendState(player)
-	end
-
-	Players.PlayerRemoving:Connect(function(player)
-		selected[player] = nil
-	end)
 end
 
 return ClassService

@@ -104,7 +104,7 @@ function AdminGui.start()
 	panel.Name = "AdminPanel"
 	panel.AnchorPoint = Vector2.new(0.5, 0.5)
 	panel.Position = UDim2.fromScale(0.5, 0.5)
-	panel.Size = UDim2.fromOffset(420, 756)
+	panel.Size = UDim2.fromOffset(420, 810)
 	panel.BackgroundColor3 = COLORS.Panel
 	panel.BorderSizePixel = 0
 	panel.Visible = false
@@ -370,20 +370,21 @@ function AdminGui.start()
 	local travelLayout = Instance.new("UIListLayout")
 	travelLayout.FillDirection = Enum.FillDirection.Horizontal
 	travelLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	travelLayout.Padding = UDim.new(0, 12)
+	travelLayout.Padding = UDim.new(0, 6)
 	travelLayout.Parent = travelRow
 
 	local travelTargets = {
 		{ Name = "TravelLobby", Text = "LOBBY", Room = "Lobby", Color = Color3.fromRGB(70, 130, 100) },
-		{ Name = "TravelDungeon", Text = "PISO 1", Room = "Dungeon", Color = Color3.fromRGB(90, 95, 160) },
-		{ Name = "TravelDungeon2", Text = "PISO 2", Room = "Dungeon2", Color = Color3.fromRGB(70, 120, 150) },
+		{ Name = "TravelFloor1", Text = "PISO 1", Room = "Floor1", Color = Color3.fromRGB(85, 145, 95) },
+		{ Name = "TravelFloor2", Text = "PISO 2", Room = "Floor2", Color = Color3.fromRGB(110, 85, 165) },
+		{ Name = "TravelFloor3", Text = "PISO 3", Room = "Floor3", Color = Color3.fromRGB(65, 125, 165) },
 	}
 	for index, def in travelTargets do
 		local btn = newButton({
 			Name = def.Name,
 			LayoutOrder = index,
 			ZIndex = 32,
-			Size = UDim2.new(0.31, 0, 1, 0),
+			Size = UDim2.new(0.235, 0, 1, 0),
 			BackgroundColor3 = def.Color,
 			Text = def.Text,
 			Parent = travelRow,
@@ -398,7 +399,7 @@ function AdminGui.start()
 		Name = "RespawnRoomEnemies",
 		ZIndex = 32,
 		Position = UDim2.fromOffset(20, 690),
-		Size = UDim2.new(1, -40, 0, 44),
+		Size = UDim2.new(1, -40, 0, 40),
 		BackgroundColor3 = Color3.fromRGB(120, 75, 130),
 		Text = "RESPAWN ENEMIGOS DE LA SALA",
 		Parent = panel,
@@ -406,6 +407,41 @@ function AdminGui.start()
 	respawnBtn.MouseButton1Click:Connect(function()
 		AdminRemote:FireServer("respawn_room")
 	end)
+
+	-- Herramientas extra de prueba: Oro, Equipo, Desbloquear Pisos y Reset de Perfil.
+	local extraRow = Instance.new("Frame")
+	extraRow.Name = "ExtraAdminRow"
+	extraRow.Position = UDim2.fromOffset(20, 740)
+	extraRow.Size = UDim2.new(1, -40, 0, 44)
+	extraRow.BackgroundTransparency = 1
+	extraRow.ZIndex = 31
+	extraRow.Parent = panel
+	local extraLayout = Instance.new("UIListLayout")
+	extraLayout.FillDirection = Enum.FillDirection.Horizontal
+	extraLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	extraLayout.Padding = UDim.new(0, 6)
+	extraLayout.Parent = extraRow
+
+	local extraDefs = {
+		{ Name = "GrantGold", Text = "+500 ORO", Action = "grant_gold", Payload = 500, Color = Color3.fromRGB(175, 135, 45) },
+		{ Name = "TestGear", Text = "+EQUIPO", Action = "grant_test_gear", Color = Color3.fromRGB(70, 115, 165) },
+		{ Name = "UnlockFloors", Text = "ABRIR PISOS", Action = "unlock_floors", Color = Color3.fromRGB(125, 80, 175) },
+		{ Name = "ResetProf", Text = "RESET DATA", Action = "reset_profile", Color = Color3.fromRGB(155, 55, 65) },
+	}
+	for index, def in ipairs(extraDefs) do
+		local btn = newButton({
+			Name = def.Name,
+			LayoutOrder = index,
+			ZIndex = 32,
+			Size = UDim2.new(0.235, 0, 1, 0),
+			BackgroundColor3 = def.Color,
+			Text = def.Text,
+			Parent = extraRow,
+		})
+		btn.MouseButton1Click:Connect(function()
+			AdminRemote:FireServer(def.Action, def.Payload)
+		end)
+	end
 
 	WindowManager.register("AdminGui", {
 		show = function()

@@ -686,4 +686,213 @@ function Effects.titanShield(groundPosition: Vector3, followPart: BasePart?)
 	})
 end
 
+-- ---------------------------------------------------------------------------
+-- Mago de Tierra (recoloreo telúrico sobre CombatFx + efectos de roca/fisura)
+-- ---------------------------------------------------------------------------
+local function earthRecolor(color: number): number
+	if color == 0 then
+		return color
+	end
+	local r = bit32.band(color, 0xFF)
+	local g = bit32.band(bit32.rshift(color, 8), 0xFF)
+	local b = bit32.band(bit32.rshift(color, 16), 0xFF)
+	local a = bit32.band(bit32.rshift(color, 24), 0xFF)
+	local lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+	local nr = math.clamp(math.floor((lum * 0.92 + 0.12) * 235), 0, 255)
+	local ng = math.clamp(math.floor((lum * 0.72 + 0.06) * 205), 0, 255)
+	local nb = math.clamp(math.floor((lum * 0.36) * 160), 0, 255)
+	return nr + ng * 256 + nb * 65536 + a * 16777216
+end
+
+Effects.earthRecolor = earthRecolor
+
+function Effects.earthProjectile(startPosition: Vector3, direction: Vector3, basic: any, groundY: number)
+	local offset = Vector3.new(direction.X, 0, direction.Z)
+	if offset.Magnitude < 0.001 then
+		return
+	end
+	local flatDir = offset.Unit
+	local range = basic.Range
+	local speed = math.max(0.01, basic.ProjectileSpeed)
+	local targetPos, hitDistance = findProjectileTarget(startPosition, flatDir, range, speed, basic.HitRadius)
+	local flightTime = math.max(0.05, hitDistance / speed)
+	local impactPoint = projectileImpactPosition(startPosition, flatDir, targetPos, hitDistance, groundY)
+
+	local rock = newEffectPart({
+		Name = "EarthBoulder",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(1.5, 1.5, 1.5),
+		CFrame = CFrame.new(startPosition),
+		Color = Color3.fromRGB(205, 148, 78),
+		Material = Enum.Material.Slate,
+	})
+	local glow = newEffectPart({
+		Name = "EarthGlow",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(1.85, 1.85, 1.85),
+		CFrame = CFrame.new(startPosition),
+		Color = Color3.fromRGB(245, 190, 96),
+		Transparency = 0.65,
+	})
+
+	local startedAt = os.clock()
+	while true do
+		local progress = math.min(1, (os.clock() - startedAt) / flightTime)
+		local pos = startPosition + flatDir * (hitDistance * progress)
+		if rock.Parent then
+			rock.CFrame = CFrame.new(pos) * CFrame.Angles(progress * 10, progress * 7, 0)
+		end
+		if glow.Parent then
+			glow.CFrame = CFrame.new(pos)
+		end
+		if progress >= 1 then
+			break
+		end
+		task.wait()
+	end
+	rock:Destroy()
+	glow:Destroy()
+	PixelFx.play("Shockwave", impactPoint, { Scale = 0.36, Speed = 1.8, PaletteTransform = earthRecolor })
+end
+
+function Effects.earthLance(startPoint: Vector3, endPoint: Vector3, groundY: number)
+	local offset = Vector3.new(endPoint.X - startPoint.X, 0, endPoint.Z - startPoint.Z)
+	local len = offset.Magnitude
+	local dir = if len > 0.001 then offset / len else Vector3.new(0, 0, -1)
+	local steps = math.max(4, math.floor(len / 2.2))
+	task.spawn(function()
+		for i = 0, steps do
+			local frac = i / steps
+			local pos = Vector3.new(startPoint.X, groundY, startPoint.Z) + dir * (len * frac)
+			local spike = newEffectPart({
+				Name = "EarthSpike",
+				Size = Vector3.new(1.5, 0.4, 1.5),
+				CFrame = CFrame.new(pos + Vector3.new(0, 0.2, 0)) * CFrame.Angles(0, math.random() * math.pi, 0),
+				Color = Color3.fromRGB(196, 144, 82),
+				Material = Enum.Material.Slate,
+			})
+			TweenService:Create(spike, TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+				Size = Vector3.new(1.4, 4.2, 1.4),
+				CFrame = CFrame.new(pos + Vector3.new(0, 2.1, 0)) * CFrame.Angles(0, math.random() * 0.4, 0),
+			}):Play()
+			task.delay(0.32, function()
+				if spike.Parent then
+					TweenService:Create(spike, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+						Transparency = 1,
+						Size = Vector3.new(0.4, 0.4, 0.4),
+					}):Play()
+				end
+			end)
+			Debris:AddItem(spike, 0.62)
+			task.wait(0.05)
+		end
+	end)
+end
+
+function Effects.earthQuake(groundPosition: Vector3)
+	for i, delaySec in ipairs({ 0, 0.48, 0.96 }) do
+		task.delay(delaySec, function()
+			Effects.castZone(groundPosition, 6.2 + i * 0.9, 0.52, Color3.fromRGB(224, 165, 86))
+			PixelFx.play("Shockwave", groundPosition, {
+				Scale = 0.65 + i * 0.14,
+				Speed = 1.6,
+				PaletteTransform = earthRecolor,
+			})
+		end)
+	end
+end
+
+function Effects.earthTitan(groundPosition: Vector3, radius: number)
+	Effects.castZone(groundPosition, radius, 1.15, Color3.fromRGB(240, 185, 92))
+	task.delay(0.55, function()
+		PixelFx.play("Shockwave", groundPosition, {
+			Scale = 1.25,
+			Speed = 1.15,
+			PaletteTransform = earthRecolor,
+		})
+		PixelFx.play("FireExplosion", groundPosition, {
+			Scale = 1.2,
+			Speed = 1.1,
+			PaletteTransform = earthRecolor,
+		})
+	end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Pasivas raciales y Telegrafía de Enemigos / Jefes (esquivables con Shift)
+-- ---------------------------------------------------------------------------
+function Effects.dragonBreath(groundPosition: Vector3, radius: number)
+	Effects.castZone(groundPosition, radius, 0.45, Color3.fromRGB(255, 165, 65))
+	PixelFx.play("FireExplosion", groundPosition, { Scale = 0.72, Speed = 1.5 })
+end
+
+function Effects.telegraphCircle(groundPosition: Vector3, radius: number, duration: number, color: Color3?)
+	local warnColor = color or Color3.fromRGB(255, 85, 70)
+	local dur = math.max(0.15, duration)
+	local outer = newEffectPart({
+		Name = "TelegraphOuter",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.10, radius * 2, radius * 2),
+		CFrame = CFrame.new(groundPosition + Vector3.new(0, 0.08, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = warnColor,
+		Transparency = 0.76,
+	})
+	local fill = newEffectPart({
+		Name = "TelegraphFill",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.12, 0.5, 0.5),
+		CFrame = CFrame.new(groundPosition + Vector3.new(0, 0.10, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = warnColor,
+		Transparency = 0.45,
+	})
+	TweenService:Create(fill, TweenInfo.new(dur, Enum.EasingStyle.Linear), {
+		Size = Vector3.new(0.12, radius * 2, radius * 2),
+		Transparency = 0.25,
+	}):Play()
+	Debris:AddItem(outer, dur + 0.08)
+	Debris:AddItem(fill, dur + 0.08)
+end
+
+function Effects.telegraphLine(groundPosition: Vector3, direction: Vector3, length: number, duration: number, color: Color3?)
+	local flat = Vector3.new(direction.X, 0, direction.Z)
+	if flat.Magnitude < 0.001 then
+		return
+	end
+	flat = flat.Unit
+	local warnColor = color or Color3.fromRGB(175, 220, 255)
+	local dur = math.max(0.15, duration)
+	local mid = groundPosition + flat * (length * 0.5) + Vector3.new(0, 0.1, 0)
+	local line = newEffectPart({
+		Name = "TelegraphLine",
+		Size = Vector3.new(1.1, 0.10, length),
+		CFrame = CFrame.new(mid, mid + flat),
+		Color = warnColor,
+		Transparency = 0.55,
+	})
+	TweenService:Create(line, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+		Transparency = 0.15,
+	}):Play()
+	Debris:AddItem(line, dur + 0.06)
+end
+
+function Effects.enemyProjectile(startPosition: Vector3, direction: Vector3, speed: number, range: number, color: Color3?)
+	local flat = Vector3.new(direction.X, 0, direction.Z)
+	if flat.Magnitude < 0.001 then
+		return
+	end
+	flat = flat.Unit
+	local bolt = newEffectPart({
+		Name = "EnemyBolt",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(1.3, 1.3, 1.3),
+		CFrame = CFrame.new(startPosition),
+		Color = color or Color3.fromRGB(255, 110, 90),
+	})
+	local flight = math.max(0.1, range / math.max(1, speed))
+	TweenService:Create(bolt, TweenInfo.new(flight, Enum.EasingStyle.Linear), {
+		CFrame = CFrame.new(startPosition + flat * range),
+	}):Play()
+	Debris:AddItem(bolt, flight + 0.05)
+end
+
 return Effects

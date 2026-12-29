@@ -7,10 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Classes = require(ReplicatedStorage.Shared.Classes)
 local SkillTrees = require(ReplicatedStorage.Shared.SkillTrees)
-local FireSpells = require(ReplicatedStorage.Shared.FireSpells)
-local PaladinSpells = require(ReplicatedStorage.Shared.PaladinSpells)
-local EspadachinSpells = require(ReplicatedStorage.Shared.EspadachinSpells)
-local TanqueSpells = require(ReplicatedStorage.Shared.TanqueSpells)
+local SpellCatalog = require(ReplicatedStorage.Shared.SpellCatalog)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local ClassSelectGui = {}
@@ -43,28 +40,12 @@ local COLORS = {
 	Locked = Color3.fromRGB(90, 96, 116),
 }
 
-local SUBTYPE_DESC = {
-	Fuego = "Bola de fuego a distancia. Elige la rama de Fuego en el árbol.",
-	Hielo = "Proyectil arcano a distancia. Rama de Hielo.",
-	Tierra = "Proyectil arcano a distancia. Rama de Tierra.",
-	Tanque = "Golpe aplastante cuerpo a cuerpo en arco. Elige la rama de Tanque.",
-	Paladin = "Tajo con espada en arco. Elige la rama de Paladín.",
-	Espadachin = "Golpe de arco cuerpo a cuerpo. Rama de Espadachín.",
-}
-
 local function getAutoattackInfo(classId: string, subtypeId: string): (string, string)
 	local classData = Classes.get(classId)
-	local autoName = if classData then classData.Basic.Name else "Ataque"
-	local desc = SUBTYPE_DESC[subtypeId] or (if classData then classData.Description else "")
-	if classId == "Mago" and subtypeId == FireSpells.ElementId then
-		autoName = FireSpells.Basic.Name
-	elseif classId == "Guerrero" and subtypeId == TanqueSpells.ElementId then
-		autoName = TanqueSpells.Basic.Name
-	elseif classId == "Guerrero" and subtypeId == PaladinSpells.ElementId then
-		autoName = PaladinSpells.Basic.Name
-	elseif classId == "Guerrero" and subtypeId == EspadachinSpells.ElementId then
-		autoName = EspadachinSpells.Basic.Name
-	end
+	local basic = SpellCatalog.getBasic(classId, subtypeId)
+	local branch = SpellCatalog.getBranch(classId, subtypeId)
+	local autoName = if basic then basic.Name elseif classData then classData.Basic.Name else "Ataque"
+	local desc = if branch and branch.Description then branch.Description elseif classData then classData.Description else ""
 	return autoName, desc
 end
 
@@ -488,6 +469,9 @@ function ClassSelectGui.start()
 				pendingSubtype = nil
 				overlay.Visible = false
 			end
+		elseif (payload.event == "init" or payload.event == "sync") and chosenClassId and chosenSubtype then
+			-- Jugador con perfil persistido: ocultar selección inicial automáticamente.
+			overlay.Visible = false
 		end
 	end)
 end

@@ -23,6 +23,16 @@ local xpText: TextLabel? = nil
 local xpTrackW = 1
 local levelLabel: TextLabel? = nil
 local pointsLabel: TextLabel? = nil
+local goldLabel: TextLabel? = nil
+local runBadgeLabel: TextLabel? = nil
+local shieldLabel: TextLabel? = nil
+local bossBarFrame: Frame? = nil
+local bossNameLabel: TextLabel? = nil
+local bossFill: Frame? = nil
+local bossHpLabel: TextLabel? = nil
+local returnLobbyBtn: TextButton? = nil
+local currentShield = 0
+local currentFury = false
 local levelUpBanner: TextLabel? = nil
 local bannerToken = 0
 local slots: { [string]: any } = {}
@@ -340,11 +350,150 @@ function Hud.start()
 		Parent = infoRow,
 	})
 
+	-- Barra secundaria: Oro + Piso/Ciclo/Enemigos + Escudo/Furia.
+	local statusStrip = Instance.new("Frame")
+	statusStrip.Name = "StatusStrip"
+	statusStrip.Position = UDim2.fromOffset(18, 14 + HUD_HEIGHT + 6)
+	statusStrip.Size = UDim2.fromOffset(380, 26)
+	statusStrip.BackgroundColor3 = Color3.fromRGB(16, 18, 28)
+	statusStrip.BackgroundTransparency = 0.25
+	statusStrip.BorderSizePixel = 0
+	statusStrip.ZIndex = 4
+	statusStrip.Parent = screenGui
+	addCorner(statusStrip, 8)
+
+	goldLabel = newText({
+		Name = "GoldLabel",
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.fromOffset(110, 26),
+		Text = "ORO: 50",
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		TextSize = 12,
+		Font = Enum.Font.GothamBlack,
+		TextColor3 = COLORS.SkillPoint,
+		ZIndex = 5,
+		Parent = statusStrip,
+	})
+	runBadgeLabel = newText({
+		Name = "RunBadge",
+		Position = UDim2.fromOffset(118, 0),
+		Size = UDim2.fromOffset(254, 26),
+		Text = "CIUDADELA · LOBBY SEGURO",
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		TextSize = 11,
+		Font = Enum.Font.GothamBold,
+		TextColor3 = COLORS.SoftText,
+		ZIndex = 5,
+		Parent = statusStrip,
+	})
+
+	shieldLabel = newText({
+		Name = "ShieldLabel",
+		Position = UDim2.fromOffset(18, 14 + HUD_HEIGHT + 34),
+		Size = UDim2.fromOffset(260, 20),
+		Text = "",
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		TextSize = 12,
+		Font = Enum.Font.GothamBlack,
+		TextColor3 = Color3.fromRGB(125, 225, 255),
+		TextStrokeColor3 = Color3.fromRGB(0, 0, 0),
+		TextStrokeTransparency = 0.3,
+		Visible = false,
+		ZIndex = 5,
+		Parent = screenGui,
+	})
+
+	-- Barra de Jefe (arriba al centro, visible solo cuando hay un Jefe vivo en la sala).
+	local bossFrame = Instance.new("Frame")
+	bossFrame.Name = "BossBar"
+	bossFrame.AnchorPoint = Vector2.new(0.5, 0)
+	bossFrame.Position = UDim2.new(0.5, 0, 0, 48)
+	bossFrame.Size = UDim2.fromOffset(480, 46)
+	bossFrame.BackgroundColor3 = Color3.fromRGB(18, 14, 24)
+	bossFrame.BackgroundTransparency = 0.14
+	bossFrame.BorderSizePixel = 0
+	bossFrame.Visible = false
+	bossFrame.ZIndex = 7
+	bossFrame.Parent = screenGui
+	addCorner(bossFrame, 10)
+	local bossStroke = Instance.new("UIStroke")
+	bossStroke.Color = Color3.fromRGB(255, 130, 72)
+	bossStroke.Thickness = 2
+	bossStroke.Parent = bossFrame
+	bossBarFrame = bossFrame
+
+	bossNameLabel = newText({
+		Name = "BossName",
+		Position = UDim2.fromOffset(12, 3),
+		Size = UDim2.new(1, -24, 0, 18),
+		Text = "JEFE",
+		TextSize = 13,
+		Font = Enum.Font.GothamBlack,
+		TextColor3 = Color3.fromRGB(255, 205, 130),
+		ZIndex = 8,
+		Parent = bossFrame,
+	})
+	local bossTrack = Instance.new("Frame")
+	bossTrack.Position = UDim2.fromOffset(12, 24)
+	bossTrack.Size = UDim2.new(1, -24, 0, 15)
+	bossTrack.BackgroundColor3 = Color3.fromRGB(10, 10, 16)
+	bossTrack.BorderSizePixel = 0
+	bossTrack.ZIndex = 8
+	bossTrack.Parent = bossFrame
+	addCorner(bossTrack, 5)
+	local bFill = Instance.new("Frame")
+	bFill.Size = UDim2.fromScale(1, 1)
+	bFill.BackgroundColor3 = Color3.fromRGB(235, 76, 68)
+	bFill.BorderSizePixel = 0
+	bFill.ZIndex = 9
+	bFill.Parent = bossTrack
+	addCorner(bFill, 5)
+	bossFill = bFill
+	bossHpLabel = newText({
+		Name = "BossHp",
+		Size = UDim2.fromScale(1, 1),
+		Text = "680 / 680",
+		TextSize = 11,
+		Font = Enum.Font.GothamBlack,
+		TextColor3 = Color3.fromRGB(255, 245, 240),
+		ZIndex = 10,
+		Parent = bossTrack,
+	})
+
+	-- Botón rápido para volver al Lobby seguro durante una run de Piso (arriba a la derecha).
+	local lobbyBtn = Instance.new("TextButton")
+	lobbyBtn.Name = "ReturnLobbyBtn"
+	lobbyBtn.AnchorPoint = Vector2.new(1, 0)
+	lobbyBtn.Position = UDim2.new(1, -18, 0, 14)
+	lobbyBtn.Size = UDim2.fromOffset(132, 30)
+	lobbyBtn.BackgroundColor3 = Color3.fromRGB(24, 30, 48)
+	lobbyBtn.BackgroundTransparency = 0.12
+	lobbyBtn.BorderSizePixel = 0
+	lobbyBtn.Font = Enum.Font.GothamBlack
+	lobbyBtn.TextSize = 11
+	lobbyBtn.TextColor3 = Color3.fromRGB(150, 220, 255)
+	lobbyBtn.Text = "⌂ VOLVER AL LOBBY"
+	lobbyBtn.Visible = false
+	lobbyBtn.ZIndex = 10
+	lobbyBtn.Parent = screenGui
+	addCorner(lobbyBtn, 8)
+	local lobbyStroke = Instance.new("UIStroke")
+	lobbyStroke.Color = Color3.fromRGB(95, 145, 200)
+	lobbyStroke.Thickness = 1.5
+	lobbyStroke.Parent = lobbyBtn
+	lobbyBtn.Activated:Connect(function()
+		Remotes.get("TowerAction"):FireServer("return_lobby")
+	end)
+	returnLobbyBtn = lobbyBtn
+
 	-- Cartel al subir de nivel (arriba al centro).
 	levelUpBanner = newText({
 		Name = "LevelUpBanner",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 52),
+		Position = UDim2.new(0.5, 0, 0, 98),
 		Size = UDim2.fromOffset(760, 40),
 		Font = Enum.Font.GothamBlack,
 		TextSize = 24,
@@ -578,7 +727,96 @@ function Hud.start()
 			ratio = math.clamp(humanoid.Health / humanoid.MaxHealth, 0, 1)
 		end
 		clip.Size = UDim2.fromOffset(math.floor(healthTrackW * ratio + 0.5), clip.Size.Y.Offset)
-		text.Text = string.format("%d / %d", math.ceil(humanoid.Health), math.floor(humanoid.MaxHealth))
+		if currentShield > 0 then
+			text.Text = string.format("%d / %d  (+%d ESC)", math.ceil(humanoid.Health), math.floor(humanoid.MaxHealth), currentShield)
+		else
+			text.Text = string.format("%d / %d", math.ceil(humanoid.Health), math.floor(humanoid.MaxHealth))
+		end
+	end)
+
+	-- Oro (EconomyState)
+	Remotes.get("EconomyState").OnClientEvent:Connect(function(payload: any)
+		if type(payload) == "table" and type(payload.gold) == "number" and goldLabel then
+			goldLabel.Text = "ORO: " .. Progression.formatNumber(payload.gold)
+		end
+	end)
+
+	-- Estadísticas dinámicas (Escudo + Furia)
+	Remotes.get("StatsState").OnClientEvent:Connect(function(payload: any)
+		if type(payload) ~= "table" then
+			return
+		end
+		currentShield = tonumber(payload.shield) or 0
+		currentFury = payload.furyActive == true
+		if shieldLabel then
+			local parts = {}
+			if currentShield > 0 then
+				table.insert(parts, string.format("🛡 ESCUDO: %d", currentShield))
+			end
+			if currentFury then
+				table.insert(parts, "🔥 FURIA ACTIVA")
+			end
+			if #parts > 0 then
+				shieldLabel.Text = table.concat(parts, "   ·   ")
+				shieldLabel.Visible = true
+			else
+				shieldLabel.Visible = false
+			end
+		end
+	end)
+
+	-- Estado de la Torre (Lobby seguro / Piso actual, temática y enemigos restantes)
+	Remotes.get("TowerState").OnClientEvent:Connect(function(payload: any)
+		if type(payload) ~= "table" then
+			return
+		end
+		local isSafe = payload.isSafeZone == true or payload.zone == "Lobby"
+		if returnLobbyBtn then
+			returnLobbyBtn.Visible = not isSafe
+		end
+		if runBadgeLabel then
+			if isSafe then
+				local cleared = tonumber(payload.highestFloorCleared) or 0
+				local total = tonumber(payload.totalFloors) or 3
+				runBadgeLabel.Text = string.format("CIUDADELA · PISOS %d/%d", cleared, total)
+				runBadgeLabel.TextColor3 = Color3.fromRGB(150, 225, 255)
+			else
+				local floorName = string.upper(tostring(payload.floorName or payload.zone or "PISO"))
+				local theme = tostring(payload.floorTheme or "")
+				local alive = tonumber(payload.aliveInZone) or 0
+				if alive > 0 then
+					runBadgeLabel.Text = string.format("%s · %s · %d ENEM.", floorName, theme, alive)
+					runBadgeLabel.TextColor3 = COLORS.SoftText
+				else
+					runBadgeLabel.Text = string.format("%s · ¡DESPEJADO!", floorName)
+					runBadgeLabel.TextColor3 = Color3.fromRGB(130, 235, 160)
+				end
+			end
+		end
+	end)
+
+	-- Barra de Jefe (BossState)
+	Remotes.get("BossState").OnClientEvent:Connect(function(payload: any)
+		if type(payload) ~= "table" or not bossBarFrame then
+			return
+		end
+		local active = payload.active == true and (tonumber(payload.health) or 0) > 0
+		bossBarFrame.Visible = active
+		if active then
+			local hp = math.max(0, tonumber(payload.health) or 0)
+			local maxHp = math.max(1, tonumber(payload.maxHealth) or 1)
+			local ratio = math.clamp(hp / maxHp, 0, 1)
+			if bossNameLabel then
+				bossNameLabel.Text = tostring(payload.name or "JEFE") .. (if payload.enraged then "  [ENFURECIDO]" else "")
+			end
+			if bossFill then
+				bossFill.Size = UDim2.new(ratio, 0, 1, 0)
+				bossFill.BackgroundColor3 = if payload.enraged then Color3.fromRGB(255, 110, 45) else Color3.fromRGB(225, 62, 62)
+			end
+			if bossHpLabel then
+				bossHpLabel.Text = string.format("%d / %d", hp, maxHp)
+			end
+		end
 	end)
 
 	-- Estado de experiencia: barra, nivel y puntos de habilidad.

@@ -48,8 +48,24 @@ y el lugar de Roblox (`rpg-gacha.rbxlx`) se genera con `tools/build_place.py`, s
 - **Giros**: 10 al entrar y +1 por cada subida de nivel. Derrotar enemigos ya no da giros (da experiencia). El servidor hace las tiradas.
 - El servidor valida enfriamientos, direcciones, daño, zonas, clases, puntos de habilidad y giros. El cliente solo pide.
 
-Todavía no hay enemigos que ataquen, salas con oleadas, jefes,
-guardado con DataStore ni efectos de raza en combate (por ahora las razas son estéticas: cambian el sprite y el cartel).
+## Sistemas implementados en la evolución RPG Roguelike
+
+Además del núcleo original de clases, razas, inventario y salas, el proyecto ahora incluye de punta a punta:
+
+- **Persistencia real con DataStore (`Server/ProfileService.luau`)**: guarda y migra perfiles completos (clase, rama, nivel, XP, puntos, habilidades aprendidas, raza, giros, pity, colección de razas, historial, oro, inventario, equipo con nivel de forja, misiones y estadísticas históricas), con auto-guardado cada 90 s, `BindToClose` y degradación segura a memoria en pruebas locales de Studio sin API Services.
+- **Motor de Estadísticas Reales y Pasivas Raciales (`Server/StatsService.luau`, `Shared/Races.luau`, `Shared/StatusEffects.luau`)**:
+  - Todas las razas tienen efectos reales en combate (Humano: +XP/+Oro/-CDR; Orco: +Vida/+Daño + Furia bajo 45% HP; Tiefling: +Daño/+Crít + Quemadura al golpear; Dracónido: +Vida/+Defensa/+Daño + Aliento Dracónico cada 4º impacto; Deidad: +Vida/+Daño/+Crít/-CDR/+Vel + Regeneración + Gracia Celestial que salva de la muerte c/45s).
+  - Estados alterados reales con ticks y control de masas: **Quemadura**, **Escarcha** (3 acumulaciones → **Congelado**), **Aturdido**, **Sangrado**, **Armadura Rota** y **Escudo** absorbente.
+- **Mago de Tierra completo + Catálogo Modular (`Shared/TierraSpells.luau`, `Shared/SpellCatalog.luau`)**: las 6 ramas (Tanque, Paladín, Espadachín, Fuego, Hielo y Tierra) están 100% implementadas con Autoataque, Q, E y R.
+- **Animaciones de personaje y armas conectadas a habilidades (`Shared/AbilityAnimations.luau`, `Client/CharacterRig.luau`, `Client/SpriteController.luau`)**:
+  - Coreografías diferenciadas (`Swing`, `Overhead`, `Spin`, `Thrust`, `Roar`, `StaffCast`, `StaffChannel`, `StaffSlam`) con estelas pixel-art en la hoja, destello elemental en la punta del arma, 8 armas temáticas/equipables en `Shared/Weapons.luau` y sincronización multijugador completa de raza, armaduras, arma y casts.
+- **IA de Enemigos, Élites y Jefes de Piso (`Shared/Enemies.luau`, `Server/EnemyService.luau`, `Client/EnemySpriteController.luau`)**:
+  - Movimiento con separación y límites de sala, animación de caminata de 4 fotogramas, ataques cuerpo a cuerpo/distancia/área con **telegrafía visual en el suelo esquivable con Shift (Dash)**, enemigos **Élite** con afijos (*Veloz*, *Frenético*, *Blindado*, *Sombrío*) y **Jefes de Piso** (*Señor de Huesos* en Piso 1 y *Caudillo Orco* en Piso 2) con barra de jefe en el HUD, múltiples patrones y fase enfurecida al 50% de vida.
+- **Bucle Roguelike estilo Hades (`Shared/Boons.luau`, `Server/RoguelikeService.luau`, `Client/BoonSelectGui.luau`)**:
+  - Al limpiar una sala se ofrecen 1 de 3 mejoras temporales (15 boons en 3 rarezas), escalado infinito de Ciclos al completar Piso 2, y retorno al Vestíbulo al morir perdiendo solo los boons temporales mientras se conserva todo el progreso permanente.
+- **Economía, Forja (+0..+5), Venta, Tienda de Giros y Misiones (`Server/EconomyService.luau`, `Server/QuestService.luau`, `Client/QuestPage.luau`, `Client/InventoryPage.luau`, `Client/RaceGui.luau`)**:
+  - Moneda **Oro**, ranura de **Arma** + 5 ranuras de armadura con estadísticas reales, Forja hasta `+5`, venta de objetos sobrantes, compra de giros de raza con Oro (250 Oro), colección e historial en el Gacha, y pestaña **MISIONES** en TAB con recompensas reclamables.
+- **Documentación para colaboradores y agentes**: ver `docs/ARQUITECTURA_Y_MODIFICACION.md` y `docs/SPRITES_ARMADURAS_Y_ARMAS.md` (con prompts de generación de sprites).
 
 ## Probabilidades de razas
 

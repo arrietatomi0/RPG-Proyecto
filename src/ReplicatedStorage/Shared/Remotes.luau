@@ -22,8 +22,17 @@ local EVENTS = {
 	"AdminState", -- servidor -> cliente: (state: { noCooldown = boolean })
 	"ProgressState", -- servidor -> cliente: (state: { level, xp, xpToNext, skillPoints, classId, learned, modifiers, ... })
 	"SpendSkillPoint", -- cliente -> servidor: (nodeId: string)
-	"ItemAction", -- cliente -> servidor: (action: string, payload: any?) inventario/equipo
+	"ItemAction", -- cliente -> servidor: (action: string, payload: any?) inventario/equipo/forja/venta
 	"ItemState", -- servidor -> cliente: (state: { event, inventory, equipment })
+	"StatsState", -- servidor -> cliente: (state: { maxHealth, defense, damagePct, critChance, critDamage, cdr, moveSpeed, shield, maxShield, statuses, racePassive })
+	"EconomyState", -- servidor -> cliente: (state: { gold, spinCost, event, delta? })
+	"BuySpin", -- cliente -> servidor: () compra 1 giro de raza con oro
+	"TowerAction", -- cliente -> servidor: (action: "start_run" | "return_lobby" | "request", payload: any?)
+	"TowerState", -- servidor -> cliente: (state: { zone, floorNumber, floorName, floorTheme, aliveInZone, highestFloorCleared, totalFloors, event? })
+	"QuestAction", -- cliente -> servidor: (action: string, payload: any?)
+	"QuestState", -- servidor -> cliente: (state: { quests = { ... } })
+	"BossState", -- servidor -> cliente: (state: { active, name, health, maxHealth, enraged })
+	"EnemyTelegraph", -- servidor -> cliente: (payload: { kind, position, direction?, radius?, duration, color? })
 }
 
 function Remotes.init()

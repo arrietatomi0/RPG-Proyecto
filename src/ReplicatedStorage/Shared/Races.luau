@@ -64,7 +64,15 @@ Races.List = {
 		PercentInRarity = 100,
 		Title = "El adaptable",
 		Description = "Sin dones sobrenaturales, pero capaz de aprender cualquier oficio con rapidez.",
-		Ability = { Name = "Adaptación", Description = "Asimila técnicas y herramientas de cualquier disciplina sin resistencia." },
+		Ability = {
+			Name = "Adaptación",
+			Description = "+12% XP ganada, +10% oro obtenido y -5% enfriamiento en habilidades.",
+		},
+		Stats = {
+			XpBonus = 0.12,
+			GoldBonus = 0.10,
+			CooldownReduction = 0.05,
+		},
 	},
 
 	-- RARA (30 %): Orco
@@ -75,7 +83,20 @@ Races.List = {
 		PercentInRarity = 100,
 		Title = "El de ímpetu brutal",
 		Description = "Músculo, colmillos y una voluntad que rara vez se quiebra.",
-		Ability = { Name = "Ímpetu Brutal", Description = "Descarga un golpe pesado capaz de romper la guardia enemiga." },
+		Ability = {
+			Name = "Ímpetu Brutal",
+			Description = "+25 Vida Máx, +12% daño y Furia bajo 45% de vida (+18% daño y +15% velocidad).",
+		},
+		Stats = {
+			MaxHealth = 25,
+			DamagePct = 0.12,
+		},
+		Passive = {
+			Id = "OrcFury",
+			LowHealthThreshold = 0.45,
+			FuryDamagePct = 0.18,
+			FurySpeedPct = 0.15,
+		},
 	},
 
 	-- ÉPICA (5 %): Tiefling
@@ -86,7 +107,18 @@ Races.List = {
 		PercentInRarity = 100,
 		Title = "El heredero de la brasa",
 		Description = "Sangre infernal contenida en un cuerpo mortal; poder y estigma a partes iguales.",
-		Ability = { Name = "Llama Infernal", Description = "Invoca una llamarada breve que envuelve el arma o las manos." },
+		Ability = {
+			Name = "Llama Infernal",
+			Description = "+10% daño, +8% crítico y 25% de probabilidad de aplicar Quemadura al golpear.",
+		},
+		Stats = {
+			DamagePct = 0.10,
+			CritChance = 0.08,
+		},
+		Passive = {
+			Id = "InfernalBurn",
+			OnHitStatus = { Id = "Burn", Chance = 0.25, Duration = 3.2 },
+		},
 	},
 
 	-- LEGENDARIA (0,5 %): Draconido
@@ -97,7 +129,21 @@ Races.List = {
 		PercentInRarity = 100,
 		Title = "El de sangre de dragón",
 		Description = "Huesos duros, escamas y un aliento que recuerda a los grandes wyrms.",
-		Ability = { Name = "Aliento Dracónico", Description = "Exhala una ráfaga elemental en cono con un tiempo de recarga largo." },
+		Ability = {
+			Name = "Aliento Dracónico",
+			Description = "+35 Vida Máx, +14% defensa, +12% daño y cada 4º impacto libera una ráfaga de fuego en área.",
+		},
+		Stats = {
+			MaxHealth = 35,
+			Defense = 0.14,
+			DamagePct = 0.12,
+		},
+		Passive = {
+			Id = "DragonBreath",
+			EveryHits = 4,
+			BurstDamage = 22,
+			BurstRadius = 7.5,
+		},
 	},
 
 	-- SECRETA (0,01 %): Deidad
@@ -108,7 +154,24 @@ Races.List = {
 		PercentInRarity = 100,
 		Title = "Descendiente de seres celestiales",
 		Description = "Un pie en el reino mortal y el otro en la luz alta; fuerza y protección de origen divino.",
-		Ability = { Name = "Descenso Celestial", Description = "Despliega un halo de protección y un golpe de luz purificadora." },
+		Ability = {
+			Name = "Descenso Celestial",
+			Description = "+45 Vida Máx, +15% daño, +10% crítico, -12% enfriamiento, regeneración y salvación celestial (c/45s).",
+		},
+		Stats = {
+			MaxHealth = 45,
+			DamagePct = 0.15,
+			CritChance = 0.10,
+			CooldownReduction = 0.12,
+			MoveSpeedPct = 0.12,
+			RegenPerSec = 3.5,
+		},
+		Passive = {
+			Id = "CelestialAegis",
+			Cooldown = 45,
+			SaveShield = 60,
+			SaveHealPct = 0.35,
+		},
 	},
 }
 

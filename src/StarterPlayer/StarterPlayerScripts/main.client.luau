@@ -1,4 +1,5 @@
--- Arranque del cliente: interfaz, cámara isométrica, combate, ventana TAB (inventario, razas y habilidades) y clase.
+-- Arranque del cliente: HUD, cámara isométrica, combate, Torre y Lobby,
+-- ventana TAB (inventario, razas, habilidades y misiones) y selección de clase.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local ClientModules = script.Parent:WaitForChild("Client")
@@ -27,6 +28,8 @@ end)
 SpriteController.start()
 EnemySpriteController.start()
 
--- Pedir el estado de XP/habilidades y de raza cuando todos los módulos ya están escuchando.
+-- Pedir el estado actual del servidor cuando todos los módulos ya están escuchando.
 Remotes.get("RequestProgress"):FireServer()
 Remotes.get("RequestRace"):FireServer()
+Remotes.get("QuestAction"):FireServer("request")
+Remotes.get("TowerAction"):FireServer("request")

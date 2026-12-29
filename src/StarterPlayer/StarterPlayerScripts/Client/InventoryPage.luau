@@ -1,36 +1,41 @@
--- Página de Inventario de la ventana de TAB.
--- Muestra al personaje con sus ranuras de equipo (casco, pechera, pantalones,
--- botas y guantes) y una grilla de 20 huecos. Los objetos llegan del servidor
--- por ItemState; se arrastran desde la grilla a la ranura correspondiente para
--- equiparlos (y de la ranura a la grilla para desequiparlos). Lo equipado se
--- superpone al sprite del personaje en el juego y en la vista previa.
-
-local Players = game:GetService("Players")
+-- Página de Inventario de la ventana TAB:
+--   - 6 ranuras de equipo (Casco, Pechera, Pantalones, Botas, Guantes y Arma).
+--   - Mochila de 20 huecos con arrastrar/soltar Y clic para inspeccionar.
+--   - Panel de Estadísticas Reales (Vida, Defensa, Daño, Crítico, CDR, Velocidad, Oro).
+--   - Inspector de Objeto con botones de 1 clic: EQUIPAR/QUITAR, FORJAR (+1..+5) y VENDER.
+--   - Vista previa 2D en vivo (CharacterRig 2x sub-pixel) con armaduras, arma en mano y giro 4 direcciones.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 local AssetService = game:GetService("AssetService")
 
+local Config = require(ReplicatedStorage.Shared.Config)
 local Items = require(ReplicatedStorage.Shared.Items)
+local Weapons = require(ReplicatedStorage.Shared.Weapons)
+local Progression = require(ReplicatedStorage.Shared.Progression)
 local PlayerSprite = require(ReplicatedStorage.Shared.Assets.PlayerSprite)
 local RaceSprites = require(ReplicatedStorage.Shared.Assets.RaceSprites)
 local ArmorSprites = require(ReplicatedStorage.Shared.Assets.ArmorSprites)
+local WeaponSprites = require(ReplicatedStorage.Shared.Assets.WeaponSprites)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
-local SpriteRenderer = require(script.Parent.SpriteRenderer)
+local CharacterRig = require(script.Parent.CharacterRig)
 
 local ItemActionRemote = Remotes.get("ItemAction")
 local ItemStateRemote = Remotes.get("ItemState")
 local RaceStateRemote = Remotes.get("RaceState")
+local ClassStateRemote = Remotes.get("ClassState")
+local ProgressStateRemote = Remotes.get("ProgressState")
+local StatsStateRemote = Remotes.get("StatsState")
+local EconomyStateRemote = Remotes.get("EconomyState")
 local RequestRaceRemote = Remotes.get("RequestRace")
 
 local InventoryPage = {}
 
 local SLOT_COUNT = Items.SlotCount
-local CHAR_W = 96
-local CHAR_H = 144
-local DOLL_W = 240
-local DOLL_H = 280
+local PREVIEW_BOX_SIZE = 140
+local DOLL_W = 246
+local DOLL_H = 250
 
 local COLORS = {
 	Card = Color3.fromRGB(26, 30, 46),
@@ -43,42 +48,80 @@ local COLORS = {
 	Soft = Color3.fromRGB(175, 184, 206),
 	Dim = Color3.fromRGB(120, 128, 152),
 	Faint = Color3.fromRGB(72, 80, 106),
+	Gold = Color3.fromRGB(255, 202, 76),
+	Green = Color3.fromRGB(115, 226, 150),
+	Red = Color3.fromRGB(230, 96, 96),
+	Blue = Color3.fromRGB(98, 175, 255),
 }
 
--- Ranuras de equipo alrededor del personaje (coordenadas dentro del "doll" de 240x280).
 local EQUIPMENT_SLOTS = {
-	{ Id = "Helmet", Label = "Casco", Position = UDim2.fromOffset(75, 0), Size = UDim2.fromOffset(90, 48) },
-	{ Id = "Gloves", Label = "Guantes", Position = UDim2.fromOffset(0, 128), Size = UDim2.fromOffset(70, 50) },
-	{ Id = "Chest", Label = "Pechera", Position = UDim2.fromOffset(170, 88), Size = UDim2.fromOffset(70, 50) },
-	{ Id = "Pants", Label = "Pantalones", Position = UDim2.fromOffset(170, 148), Size = UDim2.fromOffset(70, 50) },
-	{ Id = "Boots", Label = "Botas", Position = UDim2.fromOffset(75, 232), Size = UDim2.fromOffset(90, 48) },
+	{ Id = "Helmet", Label = "Casco", Position = UDim2.fromOffset(80, 0), Size = UDim2.fromOffset(86, 46) },
+	{ Id = "Weapon", Label = "Arma", Position = UDim2.fromOffset(0, 62), Size = UDim2.fromOffset(70, 50) },
+	{ Id = "Gloves", Label = "Guantes", Position = UDim2.fromOffset(0, 124), Size = UDim2.fromOffset(70, 50) },
+	{ Id = "Chest", Label = "Pechera", Position = UDim2.fromOffset(176, 62), Size = UDim2.fromOffset(70, 50) },
+	{ Id = "Pants", Label = "Pantalones", Position = UDim2.fromOffset(176, 124), Size = UDim2.fromOffset(70, 50) },
+	{ Id = "Boots", Label = "Botas", Position = UDim2.fromOffset(80, 202), Size = UDim2.fromOffset(86, 46) },
 }
 
--- Estado local (se actualiza con ItemState del servidor).
+local SLOT_LABELS = {
+	Helmet = "Casco",
+	Chest = "Pechera",
+	Pants = "Pantalones",
+	Gloves = "Guantes",
+	Boots = "Botas",
+	Weapon = "Arma",
+}
+
+local PREVIEW_DIRECTIONS = { "Down", "Right", "Up", "Left" }
+local PREVIEW_ARMOR_ORDER = { "Pants", "Boots", "Chest", "Helmet", "Gloves" }
+
 local inventoryItems: { any } = {}
 local equipmentItems: { [string]: any } = {}
 local currentRaceId = "Humano"
+local currentClassId: string? = nil
+local currentSubtypeId: string? = nil
+local currentGold = Config.Economy.StartingGold
+local currentStats: any = nil
+local selectedItemRef: { source: string, uid: number, slot: string? }? = nil
+local previewDirIndex = 1
 
 local page: Frame
 local rootGui: ScreenGui? = nil
 local counterLabel: TextLabel
-local hintLabel: TextLabel
+local statsLabel: TextLabel
 local inventoryCard: Frame
-local previewState: any = nil
-local armorCanvas: Frame
+local previewRig: any = nil
 local itemSlots: { any } = {}
 local equipSlots: { [string]: any } = {}
 
-local iconCache: { [any]: any } = {}
+-- Inspector inferior
+local inspectorName: TextLabel
+local inspectorMeta: TextLabel
+local inspectorStats: TextLabel
+local equipBtn: TextButton
+local forgeBtn: TextButton
+local sellBtn: TextButton
+
+local iconCache: { [string]: any } = {}
 local drag: any = nil
 local ghost: ImageLabel? = nil
 local dragGone = false
 
 local function colorToU32(color: Color3): number
-	local r = math.floor(color.R * 255 + 0.5)
-	local g = math.floor(color.G * 255 + 0.5)
-	local b = math.floor(color.B * 255 + 0.5)
+	local r = math.floor(math.clamp(color.R, 0, 1) * 255 + 0.5)
+	local g = math.floor(math.clamp(color.G, 0, 1) * 255 + 0.5)
+	local b = math.floor(math.clamp(color.B, 0, 1) * 255 + 0.5)
 	return r + g * 256 + b * 65536 + 255 * 16777216
+end
+
+local function tintColor3(c: Color3, tint: Color3): Color3
+	local lum = math.clamp(0.299 * c.R + 0.587 * c.G + 0.114 * c.B, 0.12, 1.0)
+	local scale = math.clamp(lum * 1.45, 0.18, 1.15)
+	return Color3.new(
+		math.clamp(tint.R * scale, 0, 1),
+		math.clamp(tint.G * scale, 0, 1),
+		math.clamp(tint.B * scale, 0, 1)
+	)
 end
 
 local function getMouseGuiPosition(): Vector2
@@ -90,52 +133,85 @@ local function pointInRect(point: Vector2, position: Vector2, size: Vector2): bo
 		and point.Y >= position.Y and point.Y <= position.Y + size.Y
 end
 
-local function getItemSprite(itemId: string?): any
-	local def = Items.get(itemId)
-	if not def or type(def.Sprite) ~= "string" then
-		return nil, nil
+-- Construye un EditableImage desde un bloque Icon 24x24 (soporta Icon.Data compacto o Icon.Rows).
+local function buildIconEditableFromAsset(icon: any, palette: { Color3 }, tint: Color3?): any
+	if not icon or not palette or (not icon.Data and not icon.Rows) then
+		return nil
 	end
-	return def, ArmorSprites.Sprites[def.Sprite]
+	local w, h = icon.Width, icon.Height
+	local ok, editable = pcall(function()
+		return AssetService:CreateEditableImage({ Size = Vector2.new(w, h) })
+	end)
+	if not ok or not editable then
+		return nil
+	end
+	local buf = buffer.create(w * h * 4)
+	local firstByte = string.byte("a")
+	local flatData = icon.Data
+	for y = 0, h - 1 do
+		local row = if not flatData then (icon.Rows[y + 1] or "") else ""
+		for x = 0, w - 1 do
+			local ch = if flatData
+				then string.sub(flatData, y * w + x + 1, y * w + x + 1)
+				else string.sub(row, x + 1, x + 1)
+			local u32 = 0
+			if ch ~= "." and ch ~= "" then
+				local c3 = palette[string.byte(ch) - firstByte + 1]
+				if c3 then
+					if tint then
+						c3 = tintColor3(c3, tint)
+					end
+					u32 = colorToU32(c3)
+				end
+			end
+			buffer.writeu32(buf, (y * w + x) * 4, u32)
+		end
+	end
+	editable:WritePixelsBuffer(Vector2.zero, Vector2.new(w, h), buf)
+	return editable
 end
 
--- Crea (y cachea) la imagen editable del icono de un objeto a partir de sus filas.
-local function getItemIconEditable(sprite: any): any
-	local cached = iconCache[sprite]
+-- Crea y cachea el icono EditableImage 24x24 para cualquier armadura o arma.
+local function getItemIconEditable(itemId: string?): any
+	if type(itemId) ~= "string" then
+		return nil
+	end
+	local cached = iconCache[itemId]
 	if cached ~= nil then
 		return cached or nil
 	end
-	local icon = sprite.Icon
-	if not icon then
-		iconCache[sprite] = false
+	local def = Items.get(itemId)
+	if not def then
+		iconCache[itemId] = false
 		return nil
 	end
-	local width, height = icon.Width, icon.Height
-	local ok, editable = pcall(function()
-		return AssetService:CreateEditableImage({ Size = Vector2.new(width, height) })
-	end)
-	if not ok or not editable then
-		iconCache[sprite] = false
-		return nil
-	end
-	local buf = buffer.create(width * height * 4)
-	local firstByte = string.byte("a")
-	for y = 0, height - 1 do
-		local row = icon.Rows[y + 1] or ""
-		for x = 0, width - 1 do
-			local ch = string.sub(row, x + 1, x + 1)
-			local colorU32 = 0
-			if ch ~= "." and ch ~= "" then
-				local color3 = sprite.Palette[string.byte(ch) - firstByte + 1]
-				if color3 then
-					colorU32 = colorToU32(color3)
-				end
+
+	-- 1) Armadura desde ArmorSprites.luau (24x24, 16 colores)
+	if type(def.Sprite) == "string" then
+		local sprite = ArmorSprites.Sprites[def.Sprite]
+		if sprite and sprite.Icon then
+			local editable = buildIconEditableFromAsset(sprite.Icon, sprite.IconPalette or sprite.Palette, def.TintColor)
+			if editable then
+				iconCache[itemId] = editable
+				return editable
 			end
-			buffer.writeu32(buf, (y * width + x) * 4, colorU32)
 		end
 	end
-	editable:WritePixelsBuffer(Vector2.zero, Vector2.new(width, height), buf)
-	iconCache[sprite] = editable
-	return editable
+
+	-- 2) Arma desde WeaponSprites.luau (24x24, 16 colores)
+	if type(def.WeaponId) == "string" then
+		local wSprite = WeaponSprites.Sprites[def.WeaponId]
+		if wSprite and wSprite.Icon then
+			local editable = buildIconEditableFromAsset(wSprite.Icon, wSprite.IconPalette or wSprite.Palette, nil)
+			if editable then
+				iconCache[itemId] = editable
+				return editable
+			end
+		end
+	end
+
+	iconCache[itemId] = false
+	return nil
 end
 
 local function addCorner(parent: Instance, radius: number)
@@ -188,7 +264,6 @@ local function makeCard(parent: Instance, name: string, position: UDim2, size: U
 	return card
 end
 
--- Crea un ImageLabel de icono (sin contenido hasta que se le asigna un objeto).
 local function makeIconLabel(parent: Instance, name: string, size: UDim2, zIndex: number): ImageLabel
 	local image = Instance.new("ImageLabel")
 	image.Name = name
@@ -209,8 +284,7 @@ local function setIconItem(iconLabel: ImageLabel, itemId: string?)
 		iconLabel.Visible = false
 		return
 	end
-	local _, sprite = getItemSprite(itemId)
-	local editable = if sprite then getItemIconEditable(sprite) else nil
+	local editable = getItemIconEditable(itemId)
 	if editable then
 		iconLabel.ImageContent = Content.fromObject(editable)
 		iconLabel.Visible = true
@@ -230,6 +304,109 @@ local function makeDragHitButton(parent: Instance): TextButton
 	hit.ZIndex = 8
 	hit.Parent = parent
 	return hit
+end
+
+local function findSelectedItem(): (any?, string?, string?)
+	if not selectedItemRef then
+		return nil, nil, nil
+	end
+	for _, item in ipairs(inventoryItems) do
+		if item.uid == selectedItemRef.uid then
+			return item, "inventory", nil
+		end
+	end
+	for slotId, item in pairs(equipmentItems) do
+		if item.uid == selectedItemRef.uid then
+			return item, "equipment", slotId
+		end
+	end
+	return nil, nil, nil
+end
+
+local function formatItemStats(def: any, lvl: number): string
+	local stats = Items.computeStats(def, lvl)
+	local parts = {}
+	if stats.MaxHealth then table.insert(parts, string.format("+%d Vida", stats.MaxHealth)) end
+	if stats.Defense then table.insert(parts, string.format("+%d%% Def", math.floor(stats.Defense * 100 + 0.5))) end
+	if stats.DamagePct then table.insert(parts, string.format("+%d%% Daño", math.floor(stats.DamagePct * 100 + 0.5))) end
+	if stats.CritChance then table.insert(parts, string.format("+%d%% Crít", math.floor(stats.CritChance * 100 + 0.5))) end
+	if stats.CooldownReduction then table.insert(parts, string.format("-%d%% Enfr.", math.floor(stats.CooldownReduction * 100 + 0.5))) end
+	if stats.MoveSpeedPct then table.insert(parts, string.format("+%d%% Vel.", math.floor(stats.MoveSpeedPct * 100 + 0.5))) end
+	return table.concat(parts, "  ·  ")
+end
+
+local function refreshInspector()
+	if not inspectorName then
+		return
+	end
+	local item, source = findSelectedItem()
+	if not item then
+		inspectorName.Text = "Selecciona un objeto"
+		inspectorName.TextColor3 = COLORS.Soft
+		inspectorMeta.Text = "Haz clic en un objeto para equiparlo, forjarlo (+1..+5) o venderlo por Oro."
+		inspectorStats.Text = ""
+		equipBtn.Visible = false
+		forgeBtn.Visible = false
+		sellBtn.Visible = false
+		return
+	end
+	local def = Items.get(item.itemId)
+	if not def then
+		return
+	end
+	local lvl = item.level or 0
+	local rarity = Items.getRarity(def.Rarity)
+	local suffix = if lvl > 0 then string.format(" +%d", lvl) else ""
+	inspectorName.Text = def.Name .. suffix
+	inspectorName.TextColor3 = rarity.Color
+	inspectorMeta.Text = string.format("%s · %s · %s", rarity.Name, SLOT_LABELS[def.Slot] or def.Slot, def.Description or "")
+	inspectorStats.Text = formatItemStats(def, lvl)
+
+	equipBtn.Visible = true
+	if source == "equipment" then
+		equipBtn.Text = "QUITAR"
+		equipBtn.BackgroundColor3 = Color3.fromRGB(92, 98, 126)
+	else
+		equipBtn.Text = "EQUIPAR"
+		equipBtn.BackgroundColor3 = COLORS.Green
+	end
+
+	forgeBtn.Visible = true
+	if lvl >= Config.Economy.MaxUpgradeLevel then
+		forgeBtn.Text = "FORJA MÁX (+5)"
+		forgeBtn.BackgroundColor3 = Color3.fromRGB(58, 62, 82)
+	else
+		local cost = Items.upgradeCost(def, lvl)
+		forgeBtn.Text = string.format("FORJAR +%d (%d ORO)", lvl + 1, cost)
+		forgeBtn.BackgroundColor3 = if currentGold >= cost then COLORS.Blue else Color3.fromRGB(58, 62, 82)
+	end
+
+	sellBtn.Visible = source == "inventory"
+	if sellBtn.Visible then
+		local val = Items.sellValue(def, lvl)
+		sellBtn.Text = string.format("VENDER (+%d ORO)", val)
+		sellBtn.BackgroundColor3 = COLORS.Red
+	end
+end
+
+local function refreshStatsPanel()
+	if not statsLabel then
+		return
+	end
+	if not currentStats then
+		statsLabel.Text = string.format("ORO: %s", Progression.formatNumber(currentGold))
+		return
+	end
+	statsLabel.Text = string.format(
+		"VIDA: %d  ·  DEF: %d%%  ·  DAÑO: +%d%%\nCRÍT: %d%%  ·  CDR: %d%%  ·  VEL: %d\nORO: %s",
+		math.floor(currentStats.maxHealth or 100),
+		math.floor((currentStats.defense or 0) * 100 + 0.5),
+		math.floor((currentStats.damagePct or 0) * 100 + 0.5),
+		math.floor((currentStats.critChance or 0) * 100 + 0.5),
+		math.floor((currentStats.cooldownReduction or 0) * 100 + 0.5),
+		math.floor(currentStats.moveSpeed or 16),
+		Progression.formatNumber(currentGold)
+	)
 end
 
 local function clearDragVisuals()
@@ -292,24 +469,26 @@ local function finishDrag(dropPos: Vector2)
 end
 
 local function beginDrag(item: any, from: string, slotId: string?)
-	local def, sprite = getItemSprite(item and item.itemId)
-	if not def or not sprite then
+	local def = Items.get(item and item.itemId)
+	if not def then
 		return
 	end
+	selectedItemRef = { source = from, uid = item.uid, slot = slotId }
+	refreshInspector()
+
 	clearDragVisuals()
 	drag = {
 		item = item,
 		from = from,
 		slot = slotId,
 		def = def,
-		sprite = sprite,
 	}
-	local iconEditable = getItemIconEditable(sprite)
+	local iconEditable = getItemIconEditable(item.itemId)
 	if rootGui and iconEditable then
 		local g = Instance.new("ImageLabel")
 		g.Name = "ItemDragGhost"
 		g.AnchorPoint = Vector2.new(0.5, 0.5)
-		g.Size = UDim2.fromOffset(56, 56)
+		g.Size = UDim2.fromOffset(48, 48)
 		g.BackgroundTransparency = 1
 		g.BorderSizePixel = 0
 		g.ImageContent = Content.fromObject(iconEditable)
@@ -346,6 +525,7 @@ local function makeEquipmentSlot(parent: Instance, def: any): any
 	slot.Size = def.Size
 	slot.BackgroundColor3 = COLORS.Slot
 	slot.BorderSizePixel = 0
+	slot.ZIndex = 3
 	slot.Parent = parent
 	addCorner(slot, 8)
 	local stroke = addStroke(slot, COLORS.SlotBorder, 1.5, 0.15)
@@ -353,20 +533,35 @@ local function makeEquipmentSlot(parent: Instance, def: any): any
 	local box = Instance.new("Frame")
 	box.Name = "Icon"
 	box.AnchorPoint = Vector2.new(0.5, 0)
-	box.Position = UDim2.new(0.5, 0, 0, 5)
-	box.Size = UDim2.fromOffset(26, 26)
+	box.Position = UDim2.new(0.5, 0, 0, 3)
+	box.Size = UDim2.fromOffset(28, 28)
 	box.BackgroundColor3 = COLORS.IconBox
 	box.BorderSizePixel = 0
+	box.ZIndex = 4
 	box.Parent = slot
 	addCorner(box, 5)
 	addStroke(box, COLORS.SlotBorder, 1, 0.35)
 
-	local iconLabel = makeIconLabel(box, "ItemIcon", UDim2.fromOffset(22, 22), 3)
+	local iconLabel = makeIconLabel(box, "ItemIcon", UDim2.fromOffset(24, 24), 5)
+
+	local lvlTag = newText({
+		Name = "LvlTag",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -2, 0, 1),
+		Size = UDim2.fromOffset(24, 12),
+		Font = Enum.Font.GothamBlack,
+		TextSize = 9,
+		TextColor3 = COLORS.Gold,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Text = "",
+		ZIndex = 6,
+		Parent = slot,
+	})
 
 	newText({
 		Name = "Label",
-		Position = UDim2.new(0, 2, 1, -17),
-		Size = UDim2.new(1, -4, 0, 13),
+		Position = UDim2.new(0, 2, 1, -14),
+		Size = UDim2.new(1, -4, 0, 12),
 		Font = Enum.Font.GothamBold,
 		TextSize = 8,
 		TextColor3 = COLORS.Soft,
@@ -374,6 +569,7 @@ local function makeEquipmentSlot(parent: Instance, def: any): any
 		TextYAlignment = Enum.TextYAlignment.Center,
 		TextWrapped = false,
 		Text = string.upper(def.Label),
+		ZIndex = 4,
 		Parent = slot,
 	})
 
@@ -390,6 +586,7 @@ local function makeEquipmentSlot(parent: Instance, def: any): any
 		box = box,
 		stroke = stroke,
 		icon = iconLabel,
+		lvlTag = lvlTag,
 		hit = hit,
 		label = def.Label,
 	}
@@ -401,20 +598,20 @@ local function makeItemSlot(parent: Instance, index: number): any
 	local slot = Instance.new("Frame")
 	slot.Name = string.format("ItemSlot_%02d", index)
 	slot.LayoutOrder = index
-	slot.Size = UDim2.fromOffset(72, 72)
+	slot.Size = UDim2.fromOffset(66, 66)
 	slot.BackgroundColor3 = COLORS.Slot
 	slot.BorderSizePixel = 0
 	slot.Parent = parent
 	addCorner(slot, 9)
-	addStroke(slot, COLORS.SlotBorder, 1.5, 0.2)
+	local stroke = addStroke(slot, COLORS.SlotBorder, 1.5, 0.2)
 
 	local plus = newText({
 		Name = "Plus",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(32, 32),
+		Size = UDim2.fromOffset(28, 28),
 		Font = Enum.Font.GothamBlack,
-		TextSize = 22,
+		TextSize = 20,
 		TextColor3 = COLORS.Faint,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		TextYAlignment = Enum.TextYAlignment.Center,
@@ -423,14 +620,28 @@ local function makeItemSlot(parent: Instance, index: number): any
 		Parent = slot,
 	})
 
-	local iconLabel = makeIconLabel(slot, "ItemIcon", UDim2.fromOffset(52, 52), 3)
-	iconLabel.Position = UDim2.new(0.5, 0, 0.42, 0)
+	local iconLabel = makeIconLabel(slot, "ItemIcon", UDim2.fromOffset(48, 48), 3)
+	iconLabel.Position = UDim2.new(0.5, 0, 0.41, 0)
+
+	local lvlTag = newText({
+		Name = "LvlTag",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -3, 0, 2),
+		Size = UDim2.fromOffset(24, 12),
+		Font = Enum.Font.GothamBlack,
+		TextSize = 9,
+		TextColor3 = COLORS.Gold,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Text = "",
+		ZIndex = 6,
+		Parent = slot,
+	})
 
 	local nameLabel = newText({
 		Name = "ItemName",
 		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -3),
-		Size = UDim2.new(1, -6, 0, 14),
+		Position = UDim2.new(0.5, 0, 1, -2),
+		Size = UDim2.new(1, -4, 0, 13),
 		Font = Enum.Font.GothamBold,
 		TextSize = 8,
 		TextColor3 = COLORS.Soft,
@@ -451,8 +662,10 @@ local function makeItemSlot(parent: Instance, index: number): any
 
 	local rec = {
 		frame = slot,
+		stroke = stroke,
 		plus = plus,
 		icon = iconLabel,
+		lvlTag = lvlTag,
 		name = nameLabel,
 		hit = hit,
 	}
@@ -460,167 +673,53 @@ local function makeItemSlot(parent: Instance, index: number): any
 	return rec
 end
 
-local function clearArmorPreview()
-	if not armorCanvas then
-		return
-	end
-	for _, child in ipairs(armorCanvas:GetChildren()) do
-		child:Destroy()
-	end
-end
-
--- Orden de capas en la vista previa: primero pantalon, luego pechera (la
--- pechera queda por encima si se superponen en la cintura).
-local PREVIEW_ARMOR_ORDER = { "Pants", "Chest", "Helmet", "Boots", "Gloves" }
-
-local bodyMaskCache: { [any]: any } = {}
--- Mascara 16x24 de los pixeles opacos de un fotograma del sprite (para pintar
--- la armadura sobre el cuerpo igual que en el juego).
-local function getPreviewBodyMask(sprite: any, direction: string, frameIndex: number): { boolean }
-	local byDir = bodyMaskCache[sprite]
-	if not byDir then
-		byDir = {}
-		bodyMaskCache[sprite] = byDir
-	end
-	local byFrame = byDir[direction]
-	if not byFrame then
-		byFrame = {}
-		byDir[direction] = byFrame
-	end
-	local mask = byFrame[frameIndex]
-	if mask then
-		return mask
-	end
-	mask = table.create(16 * 24, false)
-	local frames = sprite.Frames[direction]
-	local rects = frames and frames[frameIndex + 1]
-	if rects then
-		local scaleX = sprite.GridWidth / 16
-		local scaleY = sprite.GridHeight / 24
-		for _, rect in ipairs(rects) do
-			local x = math.floor(rect[1] / scaleX + 0.5)
-			local y = math.floor(rect[2] / scaleY + 0.5)
-			local x2 = math.floor((rect[1] + rect[3]) / scaleX + 0.5)
-			local y2 = math.floor((rect[2] + rect[4]) / scaleY + 0.5)
-			for yy = math.max(0, y), math.min(23, y2 - 1) do
-				for xx = math.max(0, x), math.min(15, x2 - 1) do
-					mask[yy * 16 + xx + 1] = true
-				end
-			end
-		end
-	end
-	byFrame[frameIndex] = mask
-	return mask
-end
-
-local function drawArmorPreview(armorSprite: any, zIndex: number)
-	if not armorSprite or not armorSprite.Layers then
-		return
-	end
-	local rows = armorSprite.Layers.Down
-	local palette = armorSprite.Palette
-	if not rows or not palette then
-		return
-	end
-	local firstByte = string.byte("a")
-	for y = 0, 23 do
-		local row = rows[y + 1]
-		if row then
-			for x = 0, 15 do
-				local ch = string.sub(row, x + 1, x + 1)
-				if ch ~= "." and ch ~= "" then
-					local color3 = palette[string.byte(ch) - firstByte + 1]
-					if color3 then
-						local px = Instance.new("Frame")
-						px.Name = "ArmorPx"
-						px.BorderSizePixel = 0
-						px.BackgroundColor3 = color3
-						px.Position = UDim2.new(x / 16, 0, y / 24, 0)
-						px.Size = UDim2.new(1 / 16, 0, 1 / 24, 0)
-						px.ZIndex = zIndex
-						px.Parent = armorCanvas
-					end
-				end
-			end
-		end
-	end
-end
-
-local function drawPaintPreview(armorSprite: any, mask: { boolean }, zIndex: number)
-	local paint = armorSprite.Paint
-	local rows = paint and paint.Textures and paint.Textures.Down
-	local palette = armorSprite.Palette
-	if not rows or not palette or not rows[1] then
-		return
-	end
-	local y0 = paint.Y0 or 19
-	local y1 = paint.Y1 or 22
-	local minX, maxX = 99, -1
-	for y = y0, y1 do
-		for x = 0, 15 do
-			if mask[y * 16 + x + 1] then
-				if x < minX then
-					minX = x
-				end
-				if x > maxX then
-					maxX = x
-				end
-			end
-		end
-	end
-	if maxX < minX then
-		return
-	end
-	local tw = #rows[1]
-	local th = #rows
-	local firstByte = string.byte("a")
-	local boxWidth = maxX - minX + 1
-	local boxHeight = y1 - y0 + 1
-	for y = y0, y1 do
-		for x = minX, maxX do
-			if mask[y * 16 + x + 1] then
-				local tx = math.clamp(math.floor((x - minX) * tw / boxWidth), 0, tw - 1)
-				local ty = math.clamp(math.floor((y - y0) * th / boxHeight), 0, th - 1)
-				local ch = string.sub(rows[ty + 1] or "", tx + 1, tx + 1)
-				if ch ~= "." and ch ~= "" then
-					local color3 = palette[string.byte(ch) - firstByte + 1]
-					if color3 then
-						local px = Instance.new("Frame")
-						px.Name = "ArmorPx"
-						px.BorderSizePixel = 0
-						px.BackgroundColor3 = color3
-						px.Position = UDim2.new(x / 16, 0, y / 24, 0)
-						px.Size = UDim2.new(1 / 16, 0, 1 / 24, 0)
-						px.ZIndex = zIndex
-						px.Parent = armorCanvas
-					end
-				end
-			end
-		end
-	end
-end
-
 local function refreshPreview()
-	if not previewState then
+	if not previewRig then
 		return
 	end
 	local raceSprite = RaceSprites.Sprites[currentRaceId] or PlayerSprite
-	SpriteRenderer.drawFrame(previewState, raceSprite, "Down", 0)
-	clearArmorPreview()
-	local mask = getPreviewBodyMask(raceSprite, "Down", 0)
-	for layerIndex, slotId in ipairs(PREVIEW_ARMOR_ORDER) do
+	local armorEntries = {}
+	for _, slotId in ipairs(PREVIEW_ARMOR_ORDER) do
 		local item = equipmentItems[slotId]
 		if item then
-			local _, armorSprite = getItemSprite(item.itemId)
-			if armorSprite then
-				if armorSprite.Paint then
-					drawPaintPreview(armorSprite, mask, 3 + layerIndex)
-				else
-					drawArmorPreview(armorSprite, 3 + layerIndex)
+			local def = Items.get(item.itemId)
+			if def then
+				if type(def.Sprite) == "string" and ArmorSprites.Sprites[def.Sprite] then
+					table.insert(armorEntries, {
+						sprite = ArmorSprites.Sprites[def.Sprite],
+						tint = def.TintColor,
+						slot = def.Slot,
+					})
+				elseif type(def.BandPaint) == "table" then
+					table.insert(armorEntries, {
+						band = def.BandPaint,
+						slot = def.Slot,
+					})
 				end
 			end
 		end
 	end
+
+	local weaponId: string? = nil
+	local wItem = equipmentItems.Weapon
+	if type(wItem) == "table" and type(wItem.itemId) == "string" then
+		local wDef = Items.get(wItem.itemId)
+		if wDef and type(wDef.WeaponId) == "string" then
+			weaponId = wDef.WeaponId
+		end
+	end
+	if not weaponId then
+		weaponId = Weapons.forClass(currentClassId, currentSubtypeId)
+	end
+
+	CharacterRig.renderPreview(previewRig, {
+		sprite = raceSprite,
+		raceId = currentRaceId,
+		direction = PREVIEW_DIRECTIONS[previewDirIndex] or "Down",
+		frame = 0,
+		armorSprites = armorEntries,
+		weaponId = weaponId,
+	})
 end
 
 local function refreshInventoryUi()
@@ -633,13 +732,20 @@ local function refreshInventoryUi()
 			local item = inventoryItems[index]
 			if item then
 				local def = Items.get(item.itemId)
+				local rarity = Items.getRarity(def and def.Rarity)
 				setIconItem(rec.icon, item.itemId)
 				rec.name.Text = if def then def.Name else tostring(item.itemId)
+				rec.lvlTag.Text = if (item.level or 0) > 0 then ("+" .. tostring(item.level)) else ""
+				rec.stroke.Color = rarity.Color
+				rec.stroke.Transparency = 0.25
 				rec.plus.Visible = false
 				rec.hit.Active = true
 			else
 				setIconItem(rec.icon, nil)
 				rec.name.Text = ""
+				rec.lvlTag.Text = ""
+				rec.stroke.Color = COLORS.SlotBorder
+				rec.stroke.Transparency = 0.2
 				rec.plus.Visible = true
 				rec.hit.Active = false
 			end
@@ -648,28 +754,26 @@ local function refreshInventoryUi()
 	for slotId, rec in pairs(equipSlots) do
 		local item = equipmentItems[slotId]
 		if item then
-			setIconItem(rec.icon, item.itemId)
 			local def = Items.get(item.itemId)
+			local rarity = Items.getRarity(def and def.Rarity)
+			setIconItem(rec.icon, item.itemId)
+			rec.lvlTag.Text = if (item.level or 0) > 0 then ("+" .. tostring(item.level)) else ""
 			rec.hit.Active = true
-			rec.box.BackgroundColor3 = if def and def.Color then Color3.new(
-				def.Color.R * 0.35 + 0.10,
-				def.Color.G * 0.35 + 0.10,
-				def.Color.B * 0.35 + 0.10
-			) else COLORS.IconBox
+			rec.box.BackgroundColor3 = Color3.new(
+				rarity.Color.R * 0.28 + 0.10,
+				rarity.Color.G * 0.28 + 0.10,
+				rarity.Color.B * 0.28 + 0.10
+			)
 		else
 			setIconItem(rec.icon, nil)
+			rec.lvlTag.Text = ""
 			rec.hit.Active = false
 			rec.box.BackgroundColor3 = COLORS.IconBox
 		end
 	end
-	if hintLabel then
-		if #inventoryItems > 0 then
-			hintLabel.Text = "Arrastra un objeto a su ranura para equiparlo. Arrastralo de vuelta para quitarlo."
-		else
-			hintLabel.Text = "Los objetos que consigas van a aparecer acá. Arrastralos a su ranura para equiparlos."
-		end
-	end
 	refreshPreview()
+	refreshInspector()
+	refreshStatsPanel()
 end
 
 function InventoryPage.create(parent: Instance): Frame
@@ -683,88 +787,112 @@ function InventoryPage.create(parent: Instance): Frame
 	page = newPage
 	rootGui = if parent:IsA("ScreenGui") then parent else parent:FindFirstAncestorOfClass("ScreenGui")
 
-	-- Izquierda: personaje + ranuras de equipo.
-	local characterCard = makeCard(page, "CharacterCard", UDim2.fromOffset(20, 66), UDim2.new(0.37, -30, 1, -82))
+	-- Izquierda: personaje + 6 ranuras de equipo + panel de estadísticas reales.
+	local characterCard = makeCard(page, "CharacterCard", UDim2.fromOffset(20, 62), UDim2.new(0.38, -28, 1, -78))
 	newText({
 		Name = "CharacterTitle",
-		Position = UDim2.fromOffset(16, 10),
-		Size = UDim2.new(1, -32, 0, 20),
+		Position = UDim2.fromOffset(14, 10),
+		Size = UDim2.new(1, -28, 0, 18),
 		Font = Enum.Font.GothamBold,
-		TextSize = 14,
+		TextSize = 13,
 		TextColor3 = COLORS.Soft,
 		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Top,
 		TextWrapped = false,
-		Text = "PERSONAJE",
+		Text = "PERSONAJE Y EQUIPO",
 		Parent = characterCard,
 	})
 
 	local doll = Instance.new("Frame")
 	doll.Name = "Doll"
-	doll.AnchorPoint = Vector2.new(0.5, 0.5)
-	doll.Position = UDim2.new(0.5, 0, 0.5, 10)
+	doll.AnchorPoint = Vector2.new(0.5, 0)
+	doll.Position = UDim2.new(0.5, 0, 0, 34)
 	doll.Size = UDim2.fromOffset(DOLL_W, DOLL_H)
 	doll.BackgroundTransparency = 1
 	doll.Parent = characterCard
 
 	local preview = Instance.new("Frame")
 	preview.Name = "CharacterPreview"
-	preview.Position = UDim2.fromOffset((DOLL_W - CHAR_W) / 2, 70)
-	preview.Size = UDim2.fromOffset(CHAR_W, CHAR_H)
+	preview.Position = UDim2.fromOffset((DOLL_W - PREVIEW_BOX_SIZE) / 2, 44)
+	preview.Size = UDim2.fromOffset(PREVIEW_BOX_SIZE, PREVIEW_BOX_SIZE)
 	preview.BackgroundTransparency = 1
 	preview.BorderSizePixel = 0
 	preview.ZIndex = 1
 	preview.Parent = doll
 
-	local canvas = Instance.new("Frame")
-	canvas.Name = "SpriteCanvas"
-	canvas.Size = UDim2.fromScale(1, 1)
-	canvas.BackgroundTransparency = 1
-	canvas.BorderSizePixel = 0
-	canvas.ZIndex = 1
-	canvas.Parent = preview
+	previewRig = CharacterRig.createPreview(preview)
 
-	previewState = SpriteRenderer.createState(canvas)
-
-	-- Capa de armadura superpuesta a la vista previa.
-	armorCanvas = Instance.new("Frame")
-	armorCanvas.Name = "ArmorCanvas"
-	armorCanvas.Size = UDim2.fromScale(1, 1)
-	armorCanvas.BackgroundTransparency = 1
-	armorCanvas.BorderSizePixel = 0
-	armorCanvas.ZIndex = 2
-	armorCanvas.ClipsDescendants = false
-	armorCanvas.Parent = preview
+	-- Botón compacto para rotar al personaje y ver armaduras/arma en las 4 direcciones.
+	local rotateBtn = Instance.new("TextButton")
+	rotateBtn.Name = "RotatePreviewBtn"
+	rotateBtn.AnchorPoint = Vector2.new(0.5, 0)
+	rotateBtn.Position = UDim2.new(0.5, 0, 0, 182)
+	rotateBtn.Size = UDim2.fromOffset(64, 17)
+	rotateBtn.BackgroundColor3 = COLORS.IconBox
+	rotateBtn.BorderSizePixel = 0
+	rotateBtn.Font = Enum.Font.GothamBold
+	rotateBtn.TextSize = 9
+	rotateBtn.TextColor3 = COLORS.Soft
+	rotateBtn.Text = "↻ GIRAR"
+	rotateBtn.ZIndex = 5
+	rotateBtn.Parent = doll
+	addCorner(rotateBtn, 6)
+	addStroke(rotateBtn, COLORS.SlotBorder, 1, 0.25)
+	rotateBtn.Activated:Connect(function()
+		previewDirIndex = (previewDirIndex % #PREVIEW_DIRECTIONS) + 1
+		refreshPreview()
+	end)
 
 	for _, def in ipairs(EQUIPMENT_SLOTS) do
 		makeEquipmentSlot(doll, def)
 	end
 
-	-- Derecha: huecos para los objetos.
-	inventoryCard = makeCard(page, "InventoryCard", UDim2.new(0.37, 10, 0, 66), UDim2.new(0.63, -30, 1, -82))
+	-- Estadísticas totales del personaje debajo del muñeco.
+	local statsBox = Instance.new("Frame")
+	statsBox.Name = "StatsBox"
+	statsBox.Position = UDim2.new(0, 12, 1, -76)
+	statsBox.Size = UDim2.new(1, -24, 0, 66)
+	statsBox.BackgroundColor3 = COLORS.Slot
+	statsBox.BorderSizePixel = 0
+	statsBox.Parent = characterCard
+	addCorner(statsBox, 10)
+	addStroke(statsBox, COLORS.SlotBorder, 1, 0.3)
+
+	statsLabel = newText({
+		Name = "StatsText",
+		Position = UDim2.fromOffset(8, 6),
+		Size = UDim2.new(1, -16, 1, -12),
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		TextColor3 = COLORS.Text,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		Text = "VIDA: 100 · DEF: 0% · DAÑO: +0%",
+		Parent = statsBox,
+	})
+
+	-- Derecha: mochila de 20 huecos + Inspector / Forja / Venta abajo.
+	inventoryCard = makeCard(page, "InventoryCard", UDim2.new(0.38, 8, 0, 62), UDim2.new(0.62, -28, 1, -78))
 	newText({
 		Name = "InventoryTitle",
-		Position = UDim2.fromOffset(20, 14),
-		Size = UDim2.new(0.6, 0, 0, 26),
+		Position = UDim2.fromOffset(18, 12),
+		Size = UDim2.new(0.6, 0, 0, 22),
 		Font = Enum.Font.GothamBlack,
-		TextSize = 20,
+		TextSize = 18,
 		TextColor3 = COLORS.Text,
 		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Top,
 		TextWrapped = false,
-		Text = "INVENTARIO",
+		Text = "MOCHILA Y FORJA",
 		Parent = inventoryCard,
 	})
 	counterLabel = newText({
 		Name = "SlotCounter",
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -20, 0, 18),
-		Size = UDim2.fromOffset(130, 22),
+		Position = UDim2.new(1, -18, 0, 14),
+		Size = UDim2.fromOffset(120, 20),
 		Font = Enum.Font.GothamBold,
 		TextSize = 13,
 		TextColor3 = COLORS.Soft,
 		TextXAlignment = Enum.TextXAlignment.Right,
-		TextYAlignment = Enum.TextYAlignment.Top,
 		TextWrapped = false,
 		Text = string.format("0 / %d", SLOT_COUNT),
 		Parent = inventoryCard,
@@ -772,14 +900,14 @@ function InventoryPage.create(parent: Instance): Frame
 
 	local grid = Instance.new("Frame")
 	grid.Name = "ItemGrid"
-	grid.Position = UDim2.fromOffset(20, 56)
-	grid.Size = UDim2.new(1, -40, 1, -104)
+	grid.Position = UDim2.fromOffset(16, 44)
+	grid.Size = UDim2.new(1, -32, 0, 294)
 	grid.BackgroundTransparency = 1
 	grid.Parent = inventoryCard
 
 	local gridLayout = Instance.new("UIGridLayout")
-	gridLayout.CellSize = UDim2.fromOffset(72, 72)
-	gridLayout.CellPadding = UDim2.fromOffset(8, 8)
+	gridLayout.CellSize = UDim2.fromOffset(66, 66)
+	gridLayout.CellPadding = UDim2.fromOffset(7, 7)
 	gridLayout.FillDirection = Enum.FillDirection.Horizontal
 	gridLayout.FillDirectionMaxCells = 5
 	gridLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
@@ -790,21 +918,103 @@ function InventoryPage.create(parent: Instance): Frame
 		makeItemSlot(grid, index)
 	end
 
-	hintLabel = newText({
-		Name = "InventoryHint",
-		Position = UDim2.new(0, 20, 1, -34),
-		Size = UDim2.new(1, -40, 0, 24),
+	-- Inspector del objeto seleccionado + Acciones (Equipar / Forjar / Vender)
+	local inspector = Instance.new("Frame")
+	inspector.Name = "Inspector"
+	inspector.Position = UDim2.new(0, 16, 1, -124)
+	inspector.Size = UDim2.new(1, -32, 0, 112)
+	inspector.BackgroundColor3 = COLORS.Slot
+	inspector.BorderSizePixel = 0
+	inspector.Parent = inventoryCard
+	addCorner(inspector, 10)
+	addStroke(inspector, COLORS.SlotBorder, 1.2, 0.25)
+
+	inspectorName = newText({
+		Name = "Name",
+		Position = UDim2.fromOffset(12, 8),
+		Size = UDim2.new(1, -24, 0, 20),
+		Font = Enum.Font.GothamBlack,
+		TextSize = 15,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = "Selecciona un objeto",
+		Parent = inspector,
+	})
+	inspectorMeta = newText({
+		Name = "Meta",
+		Position = UDim2.fromOffset(12, 29),
+		Size = UDim2.new(1, -24, 0, 20),
 		Font = Enum.Font.GothamMedium,
 		TextSize = 11,
-		TextColor3 = COLORS.Dim,
+		TextColor3 = COLORS.Soft,
 		TextXAlignment = Enum.TextXAlignment.Left,
-		TextYAlignment = Enum.TextYAlignment.Top,
-		TextWrapped = false,
-		Text = "Los objetos que consigas van a aparecer acá. Arrastralos a su ranura para equiparlos.",
-		Parent = inventoryCard,
+		Text = "Haz clic en un objeto para equiparlo, forjarlo (+1..+5) o venderlo por Oro.",
+		Parent = inspector,
+	})
+	inspectorStats = newText({
+		Name = "Stats",
+		Position = UDim2.fromOffset(12, 50),
+		Size = UDim2.new(1, -24, 0, 18),
+		Font = Enum.Font.GothamBold,
+		TextSize = 12,
+		TextColor3 = COLORS.Green,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = "",
+		Parent = inspector,
 	})
 
-	-- Estado del servidor: inventario y equipo.
+	local btnRow = Instance.new("Frame")
+	btnRow.Position = UDim2.fromOffset(12, 74)
+	btnRow.Size = UDim2.new(1, -24, 0, 30)
+	btnRow.BackgroundTransparency = 1
+	btnRow.Parent = inspector
+	local btnLayout = Instance.new("UIListLayout")
+	btnLayout.FillDirection = Enum.FillDirection.Horizontal
+	btnLayout.Padding = UDim.new(0, 8)
+	btnLayout.Parent = btnRow
+
+	local function makeActionBtn(name: string, text: string, color: Color3, widthScale: number): TextButton
+		local b = Instance.new("TextButton")
+		b.Name = name
+		b.Size = UDim2.new(widthScale, -6, 1, 0)
+		b.BackgroundColor3 = color
+		b.BorderSizePixel = 0
+		b.Font = Enum.Font.GothamBlack
+		b.TextSize = 11
+		b.TextColor3 = Color3.fromRGB(16, 18, 28)
+		b.Text = text
+		b.Visible = false
+		b.Parent = btnRow
+		addCorner(b, 7)
+		return b
+	end
+
+	equipBtn = makeActionBtn("EquipBtn", "EQUIPAR", COLORS.Green, 0.28)
+	forgeBtn = makeActionBtn("ForgeBtn", "FORJAR", COLORS.Blue, 0.40)
+	sellBtn = makeActionBtn("SellBtn", "VENDER", COLORS.Red, 0.32)
+
+	equipBtn.Activated:Connect(function()
+		local item, source, slotId = findSelectedItem()
+		if not item then return end
+		if source == "equipment" and slotId then
+			ItemActionRemote:FireServer("unequip", { slot = slotId })
+		else
+			ItemActionRemote:FireServer("equip", { uid = item.uid })
+		end
+	end)
+	forgeBtn.Activated:Connect(function()
+		local item = findSelectedItem()
+		if item then
+			ItemActionRemote:FireServer("upgrade", { uid = item.uid })
+		end
+	end)
+	sellBtn.Activated:Connect(function()
+		local item, source = findSelectedItem()
+		if item and source == "inventory" then
+			ItemActionRemote:FireServer("sell", { uid = item.uid })
+			selectedItemRef = nil
+		end
+	end)
+
 	ItemStateRemote.OnClientEvent:Connect(function(payload: any)
 		if type(payload) ~= "table" then
 			return
@@ -830,13 +1040,46 @@ function InventoryPage.create(parent: Instance): Frame
 		refreshInventoryUi()
 	end)
 
-	-- Raza actual para la vista previa (mismo sprite que en el juego).
 	RaceStateRemote.OnClientEvent:Connect(function(payload: any)
 		if type(payload) == "table" and type(payload.raceId) == "string" then
 			if payload.raceId ~= currentRaceId then
 				currentRaceId = payload.raceId
 				refreshPreview()
 			end
+		end
+	end)
+
+	ClassStateRemote.OnClientEvent:Connect(function(payload: any)
+		if type(payload) == "table" and type(payload.classId) == "string" then
+			currentClassId = payload.classId
+		else
+			currentClassId = nil
+		end
+		refreshPreview()
+	end)
+
+	ProgressStateRemote.OnClientEvent:Connect(function(payload: any)
+		if type(payload) == "table" then
+			if type(payload.classId) == "string" then
+				currentClassId = payload.classId
+			end
+			currentSubtypeId = if type(payload.element) == "string" then payload.element else nil
+			refreshPreview()
+		end
+	end)
+
+	StatsStateRemote.OnClientEvent:Connect(function(payload: any)
+		if type(payload) == "table" then
+			currentStats = payload
+			refreshStatsPanel()
+		end
+	end)
+
+	EconomyStateRemote.OnClientEvent:Connect(function(payload: any)
+		if type(payload) == "table" and type(payload.gold) == "number" then
+			currentGold = payload.gold
+			refreshStatsPanel()
+			refreshInspector()
 		end
 	end)
 

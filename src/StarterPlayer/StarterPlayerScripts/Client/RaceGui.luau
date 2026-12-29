@@ -5,6 +5,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
+local Config = require(ReplicatedStorage.Shared.Config)
 local Races = require(ReplicatedStorage.Shared.Races)
 local Classes = require(ReplicatedStorage.Shared.Classes)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
@@ -13,11 +14,13 @@ local AdminGui = require(script.Parent.AdminGui)
 local WindowManager = require(script.Parent.WindowManager)
 local InventoryPage = require(script.Parent.InventoryPage)
 local SkillTreePage = require(script.Parent.SkillTreePage)
+local QuestPage = require(script.Parent.QuestPage)
 
 local RaceGui = {}
 
 local player = Players.LocalPlayer
 local RollRemote = Remotes.get("RollRace")
+local BuySpinRemote = Remotes.get("BuySpin")
 local StateRemote = Remotes.get("RaceState")
 local ClassStateRemote = Remotes.get("ClassState")
 
@@ -55,6 +58,10 @@ local modalTitle: TextLabel
 
 local rarityTiles: { [string]: { frame: Frame, stroke: UIStroke, countLabel: TextLabel? } } = {}
 local lastPity: { [string]: number } = {}
+local raceCollection: { [string]: boolean } = { Humano = true }
+local rollHistory: { any } = {}
+local currentSpinCost = Config.Economy.SpinGoldCost
+local buySpinButton: TextButton? = nil
 local currentRaceId = "Humano"
 local currentClassId: string? = nil
 local selectedRarity = "Comun"
@@ -63,6 +70,7 @@ local isOpen = false
 local inventoryPage: Frame
 local racePage: Frame
 local skillsPage: Frame
+local questsPage: Frame
 local tabButtons: { [string]: TextButton } = {}
 local currentTab = "Inventory"
 
@@ -137,10 +145,26 @@ local function refreshPityLabels()
 	end
 end
 
+local function countDiscovered(): number
+	local n = 0
+	for _, unlocked in pairs(raceCollection) do
+		if unlocked then
+			n += 1
+		end
+	end
+	return n
+end
+
 local function refreshLabels()
 	local race = Races.get(currentRaceId)
 	local rarity = race and Races.getRarity(race.Rarity)
-	currentLabel.Text = string.format("TU RAZA: %s   ·   %s", race and race.Name or "—", rarity and rarity.Name or "—")
+	currentLabel.Text = string.format(
+		"TU RAZA: %s   ·   %s   ·   COLECCIÓN: %d / %d",
+		race and race.Name or "—",
+		rarity and rarity.Name or "—",
+		countDiscovered(),
+		#Races.List
+	)
 	currentLabel.TextColor3 = rarity and rarity.Color or COLORS.Text
 
 	for rarityId, tile in rarityTiles do
@@ -225,8 +249,8 @@ local function rebuildRaceList()
 			Position = UDim2.fromOffset(16, 32),
 			Size = UDim2.new(1, -30, 0, 18),
 			TextSize = 12,
-			TextColor3 = COLORS.Soft,
-			Text = isCurrent and "★ RAZA ACTUAL" or race.Title,
+			TextColor3 = if isCurrent then COLORS.Gold elseif raceCollection[race.Id] then COLORS.Green else COLORS.Soft,
+			Text = if isCurrent then "★ RAZA ACTUAL" elseif raceCollection[race.Id] then "✓ Descubierta · " .. race.Title else "🔒 " .. race.Title,
 			Parent = tile,
 		})
 
@@ -282,7 +306,17 @@ rebuildDetail = function()
 	line(Enum.Font.GothamBlack, 24, rarity and rarity.Color or COLORS.Text, race.Name)
 	line(Enum.Font.GothamMedium, 14, COLORS.Soft, race.Title .. "  ·  " .. (rarity and rarity.Name or "") .. " " .. Races.formatPercent(race.PercentInRarity))
 	line(Enum.Font.Gotham, 14, COLORS.Text, race.Description)
-	line(Enum.Font.GothamBold, 14, COLORS.Gold, "Habilidad: " .. race.Ability.Name .. " — " .. race.Ability.Description)
+	line(Enum.Font.GothamBold, 14, COLORS.Gold, "Pasiva real en combate: " .. race.Ability.Name .. " — " .. race.Ability.Description)
+
+	if #rollHistory > 0 then
+		local recent = {}
+		for i = 1, math.min(6, #rollHistory) do
+			local h = rollHistory[i]
+			local r = Races.get(h.raceId)
+			table.insert(recent, if r then r.Name else tostring(h.raceId))
+		end
+		line(Enum.Font.GothamMedium, 12, COLORS.Soft, "Últimas tiradas: " .. table.concat(recent, " → "))
+	end
 end
 
 -- Selecciona una raza visual con las mismas probabilidades (solo para la cinta).
@@ -501,6 +535,18 @@ local function onState(payload: any)
 		lastPity = payload.pity
 		refreshPityLabels()
 	end
+	if type(payload.collection) == "table" then
+		raceCollection = payload.collection
+	end
+	if type(payload.history) == "table" then
+		rollHistory = payload.history
+	end
+	if type(payload.spinCost) == "number" then
+		currentSpinCost = payload.spinCost
+		if buySpinButton then
+			buySpinButton.Text = string.format("+1 GIRO (%d ORO)", currentSpinCost)
+		end
+	end
 	if type(payload.raceId) == "string" then
 		currentRaceId = payload.raceId
 	end
@@ -710,19 +756,20 @@ local function refreshTabButtons()
 end
 
 local function setTab(tabId: string, force: boolean?)
-	if tabId ~= "Inventory" and tabId ~= "Races" and tabId ~= "Skills" then
+	if tabId ~= "Inventory" and tabId ~= "Races" and tabId ~= "Skills" and tabId ~= "Quests" then
 		return
 	end
 	if not force and rouletteActive and tabId ~= currentTab then
 		return
 	end
-	if not racePage or not inventoryPage or not skillsPage then
+	if not racePage or not inventoryPage or not skillsPage or not questsPage then
 		return
 	end
 	currentTab = tabId
 	inventoryPage.Visible = tabId == "Inventory"
 	racePage.Visible = tabId == "Races"
 	skillsPage.Visible = tabId == "Skills"
+	questsPage.Visible = tabId == "Quests"
 	if tabId ~= "Races" then
 		modal.Visible = false
 	end
@@ -804,12 +851,13 @@ function RaceGui.start()
 
 	inventoryPage = InventoryPage.create(panel)
 	skillsPage = SkillTreePage.create(panel)
+	questsPage = QuestPage.create(panel)
 
 	-- Pestañas arriba a la izquierda.
 	local tabBar = Instance.new("Frame")
 	tabBar.Name = "TabBar"
 	tabBar.Position = UDim2.fromOffset(20, 12)
-	tabBar.Size = UDim2.fromOffset(430, 34)
+	tabBar.Size = UDim2.fromOffset(556, 34)
 	tabBar.BackgroundTransparency = 1
 	tabBar.ZIndex = 20
 	tabBar.Parent = panel
@@ -846,11 +894,17 @@ function RaceGui.start()
 	end)
 	tabButtons.Races = racesTab
 
-	local skillsTab = newTabButton("SkillsTab", "HABILIDADES", UDim2.fromOffset(274, 0), UDim2.fromOffset(150, 34))
+	local skillsTab = newTabButton("SkillsTab", "HABILIDADES", UDim2.fromOffset(274, 0), UDim2.fromOffset(140, 34))
 	skillsTab.Activated:Connect(function()
 		setTab("Skills")
 	end)
 	tabButtons.Skills = skillsTab
+
+	local questsTab = newTabButton("QuestsTab", "MISIONES", UDim2.fromOffset(422, 0), UDim2.fromOffset(124, 34))
+	questsTab.Activated:Connect(function()
+		setTab("Quests")
+	end)
+	tabButtons.Quests = questsTab
 
 	local closeBtn = newButton({
 		Name = "Close",
@@ -916,6 +970,22 @@ function RaceGui.start()
 			RaceGui.toggle(false)
 			ClassSelectGui.show()
 		end
+	end)
+
+	buySpinButton = newButton({
+		Name = "BuySpinButton",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -228, 0, 84),
+		Size = UDim2.fromOffset(162, 40),
+		BackgroundColor3 = Color3.fromRGB(190, 142, 48),
+		Text = string.format("+1 GIRO (%d ORO)", currentSpinCost),
+		Parent = racePage,
+	})
+	buySpinButton.MouseButton1Click:Connect(function()
+		if rouletteActive then
+			return
+		end
+		BuySpinRemote:FireServer()
 	end)
 
 	rollButton = newButton({

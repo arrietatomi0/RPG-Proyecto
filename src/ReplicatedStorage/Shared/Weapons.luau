@@ -1,87 +1,131 @@
--- Armas visuales que el personaje sostiene en la mano (por ahora espada y baston).
--- Version compacta (espada 5x11 y baston 5x12) pensada para calzar en la mano de
--- los sprites de 16x24, conservando la paleta y el diseno de los iconos originales:
---   assets compartidos/intersect/resources/items/Sword_04.png  (espada)
---   assets compartidos/intersect/resources/items/Staff_07.png  (baston)
--- Cada fila es una fila de pixeles logicos; "." = transparente.
--- PivotX / PivotY: punto de agarre (coordenadas continuas dentro del sprite;
--- el pixel (x, y) ocupa de x a x+1 y de y a y+1).
--- BaseAngle: hacia donde apunta el arma en el dibujo (grados desde arriba, horario).
+-- Armas visuales que el personaje sostiene en la mano (guerrero y mago, con
+-- variantes temáticas por rama y armas equipables de botín).
+-- Los sprites pixel-matched 16x24 (Sprite16), HD 32x48 (Sprite32) e iconos 24x24
+-- se cargan desde Shared/Assets/WeaponSprites.luau (generado por tools/gen_paperdoll_art.py).
+local WeaponSprites = require(script.Parent.Assets.WeaponSprites)
+
 local Weapons = {}
 
-Weapons.List = {
+local META = {
 	Sword = {
 		Id = "Sword",
-		Name = "Espada",
+		Name = "Espada de Hierro",
 		Kind = "Sword",
+		ClassId = "Guerrero",
 		TwoHanded = true,
-		GridWidth = 5,
-		GridHeight = 11,
-		PivotX = 2.5,
-		PivotY = 9.0,
 		BaseAngle = 0,
-		Rows = {
-			"..a..",
-			".ada.",
-			".adb.",
-			".adb.",
-			".adb.",
-			".adb.",
-			".adb.",
-			"afgfa",
-			"..h..",
-			"..h..",
-			".afa.",
-		},
-		Palette = {
-			a = Color3.fromRGB(0, 0, 0),
-			b = Color3.fromRGB(183, 181, 204),
-			c = Color3.fromRGB(156, 154, 186),
-			d = Color3.fromRGB(220, 219, 230),
-			e = Color3.fromRGB(128, 128, 128),
-			f = Color3.fromRGB(202, 162, 23),
-			g = Color3.fromRGB(136, 108, 15),
-			h = Color3.fromRGB(96, 96, 96),
-		},
+		GlowColor = Color3.fromRGB(220, 232, 250),
+	},
+	PaladinBlade = {
+		Id = "PaladinBlade",
+		Name = "Mandoble Solar",
+		Kind = "Sword",
+		ClassId = "Guerrero",
+		TwoHanded = true,
+		BaseAngle = 0,
+		GlowColor = Color3.fromRGB(255, 220, 105),
+	},
+	RiftKatana = {
+		Id = "RiftKatana",
+		Name = "Filo del Vacío",
+		Kind = "Sword",
+		ClassId = "Guerrero",
+		TwoHanded = false,
+		BaseAngle = 0,
+		GlowColor = Color3.fromRGB(130, 225, 255),
+	},
+	TitanHammer = {
+		Id = "TitanHammer",
+		Name = "Martillo Titánico",
+		Kind = "Sword",
+		ClassId = "Guerrero",
+		TwoHanded = true,
+		BaseAngle = 0,
+		GlowColor = Color3.fromRGB(120, 180, 255),
 	},
 	Staff = {
 		Id = "Staff",
-		Name = "Bastón",
+		Name = "Bastón Arcano",
 		Kind = "Staff",
+		ClassId = "Mago",
 		TwoHanded = false,
-		GridWidth = 5,
-		GridHeight = 12,
-		PivotX = 2.5,
-		PivotY = 8.5,
 		BaseAngle = 0,
-		Rows = {
-			".aaa.",
-			"abeba",
-			"accca",
-			"abeba",
-			".aaa.",
-			".aea.",
-			".aba.",
-			".aea.",
-			".aba.",
-			".aea.",
-			".aba.",
-			"..a..",
-		},
-		Palette = {
-			a = Color3.fromRGB(21, 21, 21),
-			b = Color3.fromRGB(168, 168, 168),
-			c = Color3.fromRGB(65, 93, 102),
-			d = Color3.fromRGB(52, 52, 52),
-			e = Color3.fromRGB(215, 215, 215),
-		},
+		GlowColor = Color3.fromRGB(185, 145, 255),
+	},
+	FireStaff = {
+		Id = "FireStaff",
+		Name = "Báculo Ígneo",
+		Kind = "Staff",
+		ClassId = "Mago",
+		TwoHanded = false,
+		BaseAngle = 0,
+		GlowColor = Color3.fromRGB(255, 128, 52),
+	},
+	FrostStaff = {
+		Id = "FrostStaff",
+		Name = "Báculo Glacial",
+		Kind = "Staff",
+		ClassId = "Mago",
+		TwoHanded = false,
+		BaseAngle = 0,
+		GlowColor = Color3.fromRGB(130, 225, 255),
+	},
+	EarthStaff = {
+		Id = "EarthStaff",
+		Name = "Báculo Telúrico",
+		Kind = "Staff",
+		ClassId = "Mago",
+		TwoHanded = false,
+		BaseAngle = 0,
+		GlowColor = Color3.fromRGB(220, 168, 92),
 	},
 }
 
--- Arma equipada visualmente segun la clase elegida.
+local function arrayPaletteToMap(palArray: { Color3 }): { [string]: Color3 }
+	local map: { [string]: Color3 } = {}
+	local firstByte = string.byte("a")
+	for i, color in ipairs(palArray) do
+		map[string.char(firstByte + i - 1)] = color
+	end
+	return map
+end
+
+Weapons.List = {}
+for id, meta in pairs(META) do
+	local art = WeaponSprites.Sprites[id]
+	local def = table.clone(meta)
+	if art then
+		def.Palette = arrayPaletteToMap(art.Palette)
+		def.PaletteArray = art.Palette
+		def.IconPalette = art.IconPalette or art.Palette
+		def.Icon = art.Icon
+		def.Sprite16 = art.Sprite16
+		local s = art.Sprite16
+		if s then
+			def.GridWidth = s.GridWidth
+			def.GridHeight = s.GridHeight
+			def.PivotX = s.PivotX
+			def.PivotY = s.PivotY
+			def.TipX = s.TipX
+			def.TipY = s.TipY
+			def.Rows = s.Rows
+		end
+	end
+	Weapons.List[id] = def
+end
+
 Weapons.ByClass = {
 	Guerrero = "Sword",
 	Mago = "Staff",
+}
+
+Weapons.BySubtype = {
+	Tanque = "TitanHammer",
+	Paladin = "PaladinBlade",
+	Espadachin = "RiftKatana",
+	Fuego = "FireStaff",
+	Hielo = "FrostStaff",
+	Tierra = "EarthStaff",
 }
 
 function Weapons.get(id: string?): any
@@ -91,7 +135,10 @@ function Weapons.get(id: string?): any
 	return Weapons.List[id]
 end
 
-function Weapons.forClass(classId: string?): string?
+function Weapons.forClass(classId: string?, subtypeId: string?): string?
+	if type(subtypeId) == "string" and Weapons.BySubtype[subtypeId] then
+		return Weapons.BySubtype[subtypeId]
+	end
 	if type(classId) ~= "string" then
 		return nil
 	end
