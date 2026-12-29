@@ -61,21 +61,6 @@ git clone https://github.com/arrietatomi0/RPG-Proyecto.git
 Si `tools/studio_mcp.py` no está en tu copia, pedíselo al dueño del proyecto y copialo a
 `tools/`. No borres ni modifiques ese archivo.
 
-### Plugin del editor de mapas (es local de cada PC)
-
-El plugin **Editor de mapas RPG** (pintar piso y props en Studio) no viaja por Team Create:
-cada PC lo instala una vez. Si en tu Studio no aparece en la pestaña **Plugins**, en tu
-carpeta actualizada del proyecto ejecutá:
-
-```
-python tools/build_plugin.py
-```
-
-y **reiniciá Roblox Studio** (cerrar y volver a abrir el lugar). Después aparece
-**Plugins → Editor de mapas**. Si cambiás el plugin, repetí esos dos pasos. Antes de
-instalarlo, actualizá tu copia del proyecto (`git pull`) para tener `plugin/EditorMapasRPG.luau`
-y `tools/build_plugin.py`.
-
 Para comprobar que todo está conectado:
 
 ```

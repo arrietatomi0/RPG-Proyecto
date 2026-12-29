@@ -20,11 +20,13 @@ RoomTiles.Walls = {
 		},
 	},
 	Dungeon = {
-		Rows = {
-			{ "DungeonBrickTop", "DungeonBrickTop2" },
-			{ "DungeonBrick", "DungeonBrick2" },
-			{ "DungeonBrickBase", "DungeonBrickBase2" },
-		},
+		-- Pared temática del Piso 1 (Pixel Crawler Wall_Tiles.png: frente de ladrillos + tope liso).
+		Strip = "MossyDungeonWall",
+		-- Tapa del muro: misma textura de ladrillos con musgo del frente (una fila
+		-- de 32 px), repetida a lo largo del muro. TopRotated es la misma tapa
+		-- girada 90° para los muros que corren en Z.
+		Top = "MossyDungeonTop",
+		TopRotated = "MossyDungeonTopRot",
 	},
 }
 
@@ -39,11 +41,10 @@ RoomTiles.Floors = {
 		},
 	},
 	Dungeon = {
-		Legend = {
-			["d"] = "CaveDirt", -- tierra de cueva
-			["c"] = "DungeonCobble", -- adoquín oscuro (borde de la arena)
-			["s"] = "DungeonSlab", -- losas (arena y camino al portal)
-		},
+		-- Piso: bloque de 64x64 px (2x2 tiles) del tileset que ya conecta consigo
+		-- mismo. El cliente lo repite tal cual en toda la sala para que las juntas
+		-- de las losas se conecten sin cortes y el piso se vea uniforme.
+		ImageSource = "MossyFloorTile",
 	},
 }
 
@@ -82,16 +83,28 @@ RoomTiles.Props = {
 	Ladder = { Image = "Ladder", TilesW = 1, TilesH = 2 },
 }
 
--- Decoración de cada sala. Kind = nombre de Props; X y Z = esquina noroeste de la
--- sala medida en tiles (el punto es el centro de la base del sprite).
+-- Salas en formato pasillo: mismo ancho que antes, más largas.
+-- Width = columnas de tiles (X), Length = filas de tiles (Z).
+-- Piso 1 = Dungeon (tema Pixel Crawler dungeon) y Piso 2 = Dungeon2 (mismo
+-- preset por ahora; se puede cambiar el tema cuando llegue su tileset).
 RoomTiles.Rooms = {
 	Lobby = {
 		Floor = "Lobby",
 		Walls = "Lobby",
+		Width = 22,
+		Length = 34,
 	},
 	Dungeon = {
 		Floor = "Dungeon",
 		Walls = "Dungeon",
+		Width = 20,
+		Length = 42,
+	},
+	Dungeon2 = {
+		Floor = "Dungeon",
+		Walls = "Dungeon",
+		Width = 20,
+		Length = 42,
 	},
 }
 

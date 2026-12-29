@@ -119,21 +119,91 @@ local function blitTile(dest: buffer, destWidth: number, tileName: string, x0: n
 	end
 end
 
--- Mapa de piso completo de una sala: una letra por tile según su leyenda.
-local function composeFloor(preset: string): (buffer?, number, number)
+-- Piso uniforme: MossyFloorTile es un bloque de 64x64 px (2x2 tiles) del
+-- tileset que ya conecta consigo mismo: las juntas de las losas coinciden en
+-- los cuatro bordes. Se repite tal cual en toda la sala, sin giros ni mezclas
+-- con otros bloques, para que todas las lineas de las losas se conecten y el
+-- piso se vea como una sola pieza continua. Cada fila se elige con su
+-- coordenada global para que los tramos del piso empalmen sin costura.
+local tiledFloorBands: { [string]: any } = {}
+
+local function getTiledFloorBand(sourceName: string, widthPx: number): any
+	local key = sourceName .. ":" .. tostring(widthPx)
+	local cached = tiledFloorBands[key]
+	if cached then
+		return cached
+	end
+	local source = getImage(sourceName)
+	if not source then
+		return nil
+	end
+	local tileW = source.width
+	local tileH = source.height
+	if tileW <= 0 or tileH <= 0 then
+		return nil
+	end
+	local src = source.pixels
+	local band = buffer.create(widthPx * tileH * 4)
+	local blocksX = math.ceil(widthPx / tileW)
+	for y = 0, tileH - 1 do
+		local dstRow = y * widthPx
+		local srcRow = y * tileW
+		for bx = 0, blocksX - 1 do
+			local dstX = bx * tileW
+			local copyW = math.min(tileW, widthPx - dstX)
+			if copyW > 0 then
+				buffer.copy(band, (dstRow + dstX) * 4, src, srcRow * 4, copyW * 4)
+			end
+		end
+	end
+	local data = { height = tileH, pixels = band }
+	tiledFloorBands[key] = data
+	return data
+end
+
+local function composeQuiltedFloor(layout: any, firstRow: number, lastRow: number, widthTiles: number): (buffer?, number, number)
+	local W = widthTiles * TILE_PX
+	local band = getTiledFloorBand(layout.ImageSource, W)
+	if not band then
+		return nil, 0, 0
+	end
+	local outY0 = (firstRow - 1) * TILE_PX
+	local outY1 = lastRow * TILE_PX
+	local H = outY1 - outY0
+	local out = buffer.create(W * H * 4)
+	local rowBytes = W * 4
+	for y = 0, H - 1 do
+		local sy = (outY0 + y) % band.height
+		buffer.copy(out, y * rowBytes, band.pixels, sy * rowBytes, rowBytes)
+	end
+	return out, W, H
+end
+
+-- Mapa de piso de un tramo de sala: una letra por tile según su leyenda.
+-- rowStart (1-based) y rowCount permiten pintar solo una parte del mapa.
+local function composeFloor(preset: string, rowStart: number?, rowCount: number?): (buffer?, number, number)
 	local layout = RoomTiles.Floors[preset]
-	if not layout then
+	if not layout or type(layout.Map) ~= "table" then
 		return nil, 0, 0
 	end
 	local rows = layout.Map
-	local widthTiles = 0
-	for _, row in rows do
-		widthTiles = math.max(widthTiles, #row)
+	local firstRow = math.clamp(rowStart or 1, 1, math.max(1, #rows))
+	local lastRow = if rowCount then math.min(#rows, firstRow + rowCount - 1) else #rows
+	local heightTiles = math.max(0, lastRow - firstRow + 1)
+	if heightTiles == 0 then
+		return nil, 0, 0
 	end
-	local heightTiles = #rows
+	local widthTiles = 0
+	for rowIndex = firstRow, lastRow do
+		widthTiles = math.max(widthTiles, #rows[rowIndex])
+	end
+	if layout.ImageSource then
+		return composeQuiltedFloor(layout, firstRow, lastRow, widthTiles)
+	end
 	local width, height = widthTiles * TILE_PX, heightTiles * TILE_PX
 	local out = buffer.create(width * height * 4)
-	for rowIndex, row in rows do
+	for rowIndex = firstRow, lastRow do
+		local row = rows[rowIndex]
 		for colIndex = 1, #row do
 			local entry = layout.Legend[string.sub(row, colIndex, colIndex)]
 			if entry then
@@ -143,11 +213,22 @@ local function composeFloor(preset: string): (buffer?, number, number)
 					local pick = ((rowIndex - 1) * 7 + (colIndex - 1) * 13 + math.floor((rowIndex - 1) * (colIndex - 1) / 3)) % #entry + 1
 					tileName = entry[pick]
 				end
-				blitTile(out, width, tileName, (colIndex - 1) * TILE_PX, (rowIndex - 1) * TILE_PX)
+				blitTile(out, width, tileName, (colIndex - 1) * TILE_PX, (rowIndex - firstRow) * TILE_PX)
 			end
 		end
 	end
 	return out, width, height
+end
+
+-- Copia una imagen completa de TilesetArt a un buffer RGBA nuevo.
+local function copyImagePixels(name: string): (buffer?, number, number)
+	local image = getImage(name)
+	if not image then
+		return nil, 0, 0
+	end
+	local pixels = buffer.create(image.width * image.height * 4)
+	buffer.copy(pixels, 0, image.pixels, 0, image.width * image.height * 4)
+	return pixels, image.width, image.height
 end
 
 -- Tira de una sola fila de tiles (se usa para la parte de arriba de los muros).
@@ -160,13 +241,19 @@ local function composeRow(tiles: { string }): (buffer?, number, number)
 	return out, width, TILE_PX
 end
 
--- Tira de muro: filas de arriba hacia abajo, con los tiles que se alternan a lo ancho.
+-- Tira de muro: puede ser una imagen directa (Strip) o filas de tiles que se alternan.
 local function composeWall(preset: string): (buffer?, number, number)
 	local layout = RoomTiles.Walls[preset]
 	if not layout then
 		return nil, 0, 0
 	end
+	if layout.Strip then
+		return copyImagePixels(layout.Strip)
+	end
 	local rows = layout.Rows
+	if not rows then
+		return nil, 0, 0
+	end
 	local widthTiles = 0
 	for _, row in rows do
 		widthTiles = math.max(widthTiles, #row)
@@ -207,14 +294,23 @@ local function newTexture(parent: BasePart, face: Enum.NormalId, image: any): Te
 	return texture
 end
 
--- Pinta el piso de la sala con su mapa de tiles.
+-- Pinta un tramo del piso de la sala con su mapa de tiles.
 local function applyFloor(part: BasePart, preset: string)
 	if part:FindFirstChild("TilesetTexture") then
 		return
 	end
-	local editable = floorEditables[preset]
+	local rowStart = part:GetAttribute("TileFloorRowStart")
+	local rowCount = part:GetAttribute("TileFloorRowCount")
+	if type(rowStart) ~= "number" then
+		rowStart = 1
+	end
+	if type(rowCount) ~= "number" then
+		rowCount = nil
+	end
+	local cacheKey = string.format("%s:%d:%s", preset, rowStart, tostring(rowCount or "all"))
+	local editable = floorEditables[cacheKey]
 	if not editable then
-		local pixels, width, height = composeFloor(preset)
+		local pixels, width, height = composeFloor(preset, rowStart, rowCount)
 		if not pixels then
 			warn("[TilesetRenderer] Piso desconocido: " .. tostring(preset))
 			return
@@ -223,7 +319,7 @@ local function applyFloor(part: BasePart, preset: string)
 		if not editable then
 			return
 		end
-		floorEditables[preset] = editable
+		floorEditables[cacheKey] = editable
 	end
 	-- El mapa cubre toda la cara superior del piso sin repetirse.
 	local texture = newTexture(part, Enum.NormalId.Top, editable)
@@ -250,24 +346,41 @@ local function applyWall(part: BasePart, preset: string)
 		strip = { editable = editable, width = width, height = height }
 		wallStrips[preset] = strip
 	end
-	-- La tira mide lo mismo que la altura del muro: un solo tile vertical.
-	local stripStudsU = strip.width / PIXELS_PER_STUD
-	local stripStudsV = strip.height / PIXELS_PER_STUD
+	-- La imagen cubre toda la altura del muro manteniendo su proporción.
+	-- (Muros viejos: tira de 32x96 px -> 3,2 x 9,6 studs; nuevos: 48x112 px.)
+	local stripStudsV = part.Size.Y
+	local stripStudsU = stripStudsV * (strip.width / strip.height)
 	for _, face in WALL_FACES do
 		local texture = newTexture(part, face, strip.editable)
 		texture.StudsPerTileU = stripStudsU
 		texture.StudsPerTileV = stripStudsV
 	end
-	-- Parte de arriba del muro: la primera fila de tiles repetida a lo largo.
-	local cap = wallCaps[preset]
+	-- Parte de arriba del muro: textura de tapa propia (Top/TopRotated: la misma
+	-- textura de ladrillos con musgo del frente del muro, repetida a lo largo)
+	-- o la primera fila de tiles como antes.
+	local layout = RoomTiles.Walls[preset]
+	local capName = layout.Top
+	-- Los muros que corren en Z (p. ej. WallWest) usan la versión girada 90°
+	-- para que las bandas crucen el espesor y el patrón se repita a lo largo.
+	if capName and part.Size.X < part.Size.Z and layout.TopRotated then
+		capName = layout.TopRotated
+	end
+	local capKey = capName or preset
+	local cap = wallCaps[capKey]
 	if not cap then
-		local rowTiles = RoomTiles.Walls[preset].Rows[1]
-		local pixels, width, height = composeRow(rowTiles)
-		if pixels then
-			local editable = makeEditable(pixels, width, height)
+		local capPixels, capWidth, capHeight
+		if capName then
+			capPixels, capWidth, capHeight = copyImagePixels(capName)
+		elseif layout.Cap then
+			capPixels, capWidth, capHeight = copyImagePixels(layout.Cap)
+		elseif layout.Rows then
+			capPixels, capWidth, capHeight = composeRow(layout.Rows[1])
+		end
+		if capPixels then
+			local editable = makeEditable(capPixels, capWidth, capHeight)
 			if editable then
-				cap = { editable = editable, width = width, height = height }
-				wallCaps[preset] = cap
+				cap = { editable = editable, width = capWidth, height = capHeight }
+				wallCaps[capKey] = cap
 			end
 		end
 	end
@@ -300,11 +413,41 @@ local function applyProp(part: BasePart, kind: string)
 		end
 		propEditables[def.Image] = editable
 	end
+	local widthStuds = image.width * PROP_STUDS_PER_PIXEL
+	local heightStuds = image.height * PROP_STUDS_PER_PIXEL
+
+	if def.Oriented then
+		-- Prop como plano 3D alineado con los ejes de la sala (no mira a la camara):
+		-- queda paralelo a las paredes laterales, girado 45° como el escenario.
+		part.Size = Vector3.new(widthStuds, heightStuds, 0.08)
+		part.Transparency = 1
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.CFrame = CFrame.new(part.Position) * CFrame.Angles(0, -math.pi / 2, 0)
+
+		local surface = Instance.new("SurfaceGui")
+		surface.Name = "TilePropGui"
+		surface.Face = Enum.NormalId.Front
+		surface.AlwaysOnTop = false
+		surface.LightInfluence = 0
+		surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		surface.PixelsPerStud = PIXELS_PER_STUD
+		surface.Adornee = part
+		surface.Parent = part
+
+		local label = newImageLabel(surface, editable)
+		label.Size = UDim2.fromScale(1, 1)
+		label.ResampleMode = Enum.ResamplerMode.Pixelated
+		return
+	end
+
 	local billboard = Instance.new("BillboardGui")
 	billboard.Name = "TilePropGui"
 	-- Tamaño en studs: cada píxel de textura mide lo mismo que en el piso
 	-- (0,1 stud), así el prop escala con el zoom igual que el escenario.
-	billboard.Size = UDim2.fromScale(image.width * PROP_STUDS_PER_PIXEL, image.height * PROP_STUDS_PER_PIXEL)
+	billboard.Size = UDim2.fromScale(widthStuds, heightStuds)
 	billboard.AlwaysOnTop = false
 	billboard.MaxDistance = 300
 	billboard.LightInfluence = 0
@@ -314,7 +457,7 @@ local function applyProp(part: BasePart, kind: string)
 end
 
 function TilesetRenderer.start()
-	for _, roomName in { "Lobby", "Dungeon" } do
+	for roomName in RoomTiles.Rooms do
 		local room = workspace:WaitForChild(roomName, 15)
 		if room then
 			for _, obj in room:GetDescendants() do

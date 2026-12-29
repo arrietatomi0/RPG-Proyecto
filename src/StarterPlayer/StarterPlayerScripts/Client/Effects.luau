@@ -4,6 +4,7 @@ local TweenService = game:GetService("TweenService")
 local Debris = game:GetService("Debris")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local CombatFx = require(ReplicatedStorage.Shared.Assets.CombatFx)
 local PixelFx = require(script.Parent.PixelFx)
 
 local Effects = {}
@@ -83,7 +84,8 @@ function Effects.floatingText(worldPosition: Vector3, text: string, color: Color
 	local billboard = Instance.new("BillboardGui")
 	-- Tamaño fijo en studs: el texto flotante escala con el zoom igual que el mundo.
 	billboard.Size = UDim2.fromScale(10, 2.4)
-	billboard.AlwaysOnTop = true
+	billboard.AlwaysOnTop = false
+	billboard.LightInfluence = 0
 	billboard.Adornee = anchor
 	billboard.Parent = anchor
 
@@ -108,21 +110,40 @@ function Effects.floatingText(worldPosition: Vector3, text: string, color: Color
 	Debris:AddItem(anchor, 0.8)
 end
 
--- true si el proyectil toca un enemigo vivo en `point` (misma regla que el servidor).
-local function enemyAt(point: Vector3, radius: number): boolean
-	for _, obj in workspace:GetChildren() do
-		if obj:GetAttribute("EnemyKind") ~= nil and obj:GetAttribute("Alive") ~= false then
-			local torso = obj:FindFirstChild("Torso")
-			if torso and torso:IsA("BasePart") then
-				local offset = torso.Position - point
-				local flat = Vector3.new(offset.X, 0, offset.Z)
-				if flat.Magnitude - ENEMY_HIT_RADIUS <= radius then
-					return true
+-- Busca el primer enemigo vivo que toca el proyectil a lo largo de su recorrido
+-- (misma regla de radio que el servidor) y devuelve su posición y la distancia
+-- del recorrido hasta su cuerpo. Así el impacto visual queda centrado en el
+-- enemigo y no en el borde de su radio de golpe.
+local function findProjectileTarget(startPosition: Vector3, flatDir: Vector3, range: number, speed: number, hitRadius: number): (Vector3?, number)
+	local stepSize = math.max(0.01, speed * 0.03) -- Mismo paso de simulación que el servidor.
+	local traveled = 0
+	while traveled < range do
+		traveled = math.min(traveled + stepSize, range)
+		local point = startPosition + flatDir * traveled
+		for _, obj in workspace:GetChildren() do
+			if obj:GetAttribute("EnemyKind") ~= nil and obj:GetAttribute("Alive") ~= false then
+				local torso = obj:FindFirstChild("Torso")
+				if torso and torso:IsA("BasePart") then
+					local offset = torso.Position - point
+					local flat = Vector3.new(offset.X, 0, offset.Z)
+					if flat.Magnitude - ENEMY_HIT_RADIUS <= hitRadius then
+						local toEnemy = Vector3.new(torso.Position.X - startPosition.X, 0, torso.Position.Z - startPosition.Z)
+						local hitDistance = math.clamp(toEnemy:Dot(flatDir), 0, range)
+						return torso.Position, hitDistance
+					end
 				end
 			end
 		end
 	end
-	return false
+	return nil, range
+end
+
+local function projectileImpactPosition(startPosition: Vector3, flatDir: Vector3, targetPosition: Vector3?, hitDistance: number, groundY: number): Vector3
+	if targetPosition then
+		return Vector3.new(targetPosition.X, groundY, targetPosition.Z)
+	end
+	local point = startPosition + flatDir * hitDistance
+	return Vector3.new(point.X, groundY, point.Z)
 end
 
 -- Bola arcana del Mago (clic izquierdo): viaja del Mago al enemigo a la velocidad
@@ -137,25 +158,16 @@ function Effects.astralProjectile(startPosition: Vector3, direction: Vector3, ba
 	local flatDir = offset.Unit
 	local range = basic.Range
 	local speed = math.max(0.01, basic.ProjectileSpeed)
-	local stepSize = speed * 0.03 -- Mismo paso de simulación que el servidor.
 
-	-- 1) Punto de impacto: el primer paso que toca un enemigo, o el alcance máximo.
-	local hitDistance = range
-	local traveled = 0
-	while traveled < range do
-		traveled = math.min(traveled + stepSize, range)
-		if enemyAt(startPosition + flatDir * traveled, basic.HitRadius) then
-			hitDistance = traveled
-			break
-		end
-	end
+	-- 1) Punto de impacto: el primer enemigo que toca, o el alcance máximo.
+	local targetPos, hitDistance = findProjectileTarget(startPosition, flatDir, range, speed, basic.HitRadius)
 
 	local settings = Config.CombatFx.AstralProjectile
 	local flightTime = math.max(0.05, hitDistance / speed)
-	local impactPoint = startPosition + flatDir * hitDistance
+	local impactPoint = projectileImpactPosition(startPosition, flatDir, targetPos, hitDistance, groundY)
 
 	local function explode()
-		PixelFx.play("AstralConvergence", Vector3.new(impactPoint.X, groundY, impactPoint.Z), {
+		PixelFx.play("AstralConvergence", impactPoint, {
 			StartFrame = settings.ExplosionStartFrame,
 		})
 	end
@@ -187,6 +199,491 @@ function Effects.astralProjectile(startPosition: Vector3, direction: Vector3, ba
 	end
 	ball:stop()
 	explode()
+end
+
+-- Zona de daño futura (por ejemplo la R de Mago de Fuego): un disco + anillo
+-- en el suelo, fijo en el punto donde se apuntó, visible hasta el impacto.
+function Effects.castZone(groundPosition: Vector3, radius: number, duration: number, color: Color3?)
+	local zoneColor = color or Color3.fromRGB(255, 150, 70)
+	local disc = newEffectPart({
+		Name = "ZoneDisc",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.12, radius * 2, radius * 2),
+		CFrame = CFrame.new(groundPosition + Vector3.new(0, 0.07, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = zoneColor,
+		Transparency = 0.82,
+	})
+	Debris:AddItem(disc, duration)
+
+	local segments = 40
+	local segmentLength = (2 * math.pi * radius / segments) * 1.08
+	for i = 0, segments - 1 do
+		local angle = (i / segments) * math.pi * 2
+		local pos = groundPosition + Vector3.new(math.cos(angle) * radius, 0.12, math.sin(angle) * radius)
+		local tangent = Vector3.new(-math.sin(angle), 0, math.cos(angle))
+		local segment = newEffectPart({
+			Name = "ZoneRing",
+			Size = Vector3.new(0.5, 0.12, segmentLength),
+			CFrame = CFrame.new(pos, pos + tangent),
+			Color = zoneColor,
+			Transparency = 0.15,
+		})
+		Debris:AddItem(segment, duration)
+	end
+end
+
+-- Ángulo en pantalla (grados, giro horario de Roblox) de una dirección del mundo.
+-- La cámara es fija, así que se proyecta con sus vectores derecha/arriba.
+local function screenAngleForDirection(direction: Vector3): number
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return 0
+	end
+	local flat = Vector3.new(direction.X, 0, direction.Z)
+	if flat.Magnitude < 0.001 then
+		return 0
+	end
+	flat = flat.Unit
+	local screenX = flat:Dot(camera.CFrame.RightVector)
+	local screenYDown = -flat:Dot(camera.CFrame.UpVector)
+	return math.deg(math.atan2(screenYDown, screenX))
+end
+
+-- Índice (0..7) de la hoja direccional para una dirección horizontal, en pasos
+-- de 45°: 0 = +X, 1 = +X+Z, 2 = +Z, 3 = -X+Z, 4 = -X, 5 = -X-Z, 6 = -Z, 7 = +X-Z.
+-- Es el mismo orden con el que el codex exporta las hojas direccionales 2.5D:
+-- se elige la hoja ya dibujada para esa dirección en vez de rotar un sprite 2D
+-- (rotarlo en pantalla lo inclinaba/torcía y lo dejaba fuera de lugar).
+local function directionIndex8(direction: Vector3): number
+	return math.floor(math.atan2(direction.Z, direction.X) / (math.pi / 4) + 0.5) % 8
+end
+
+-- Recoloreo de las habilidades del Paladin: los rojos, carmesies y rosados de
+-- sus efectos pasan a dorado amarillento. Los colores neutros (polvo, piedra,
+-- humo) y los blancos casi puros se mantienen.
+-- El color entra/sale como u32 RGBA little-endian (R en el byte bajo).
+local function goldRecolor(color: number): number
+	if color == 0 then
+		return color
+	end
+	local r = bit32.band(color, 0xFF)
+	local g = bit32.band(bit32.rshift(color, 8), 0xFF)
+	local b = bit32.band(bit32.rshift(color, 16), 0xFF)
+	local a = bit32.band(bit32.rshift(color, 24), 0xFF)
+	local rf, gf, bf = r / 255, g / 255, b / 255
+	local maxc = math.max(rf, gf, bf)
+	local minc = math.min(rf, gf, bf)
+	local delta = maxc - minc
+	local s = if maxc > 0 then delta / maxc else 0
+	local h = 0
+	if delta > 1e-6 then
+		if maxc == rf then
+			h = ((gf - bf) / delta) % 6
+		elseif maxc == gf then
+			h = (bf - rf) / delta + 2
+		else
+			h = (rf - gf) / delta + 4
+		end
+		h /= 6
+		if h < 0 then
+			h += 1
+		end
+	end
+	local hd = h * 360
+	local apply = if hd >= 300 then s > 0.18 elseif hd <= 35 then s > 0.40 else false
+	if not apply then
+		return color
+	end
+
+	-- Dorado amarillento: mismo brillo, tono fijo ~46 grados y saturacion apenas menor.
+	local nh = 46 / 360
+	local ns = math.min(1, s * 0.92)
+	local v = maxc
+	local i = math.floor(nh * 6)
+	local f = nh * 6 - i
+	local p = v * (1 - ns)
+	local q = v * (1 - f * ns)
+	local t = v * (1 - (1 - f) * ns)
+	local nr, ng, nb
+	local sector = i % 6
+	if sector == 0 then
+		nr, ng, nb = v, t, p
+	elseif sector == 1 then
+		nr, ng, nb = q, v, p
+	elseif sector == 2 then
+		nr, ng, nb = p, v, t
+	elseif sector == 3 then
+		nr, ng, nb = p, q, v
+	elseif sector == 4 then
+		nr, ng, nb = t, p, v
+	else
+		nr, ng, nb = v, p, q
+	end
+	local rr = math.floor(nr * 255 + 0.5)
+	local gg = math.floor(ng * 255 + 0.5)
+	local bb = math.floor(nb * 255 + 0.5)
+	return rr + gg * 256 + bb * 65536 + a * 16777216
+end
+
+Effects.goldRecolor = goldRecolor
+
+-- Tajo del Paladin (clic izquierdo): 8 hojas direccionales pre-renderizadas
+-- desde el codex (assets compartidos/animaciones-espada), ancladas al piso del
+-- lanzador y siguiendo al personaje. La hoja se elige según la dirección hacia
+-- el cursor (no se rota el sprite en pantalla) y se recolorea a dorado.
+function Effects.swordSlash(groundPosition: Vector3, direction: Vector3, followPart: BasePart?)
+	PixelFx.play("SwordSlash" .. tostring(directionIndex8(direction)), groundPosition, {
+		Follow = followPart,
+		PaletteTransform = goldRecolor,
+	})
+end
+
+-- Embestida del Paladin (E): la hoja del codex avanza hacia abajo-derecha (~27.3°)
+-- con origen en el punto medio del recorrido; se rota hacia la dirección de la carga.
+local CHARGE_BAKED_ANGLE = 27.3
+
+function Effects.chargeSlash(midPosition: Vector3, direction: Vector3)
+	PixelFx.play("ChargeSlash", midPosition, {
+		Rotation = screenAngleForDirection(direction) - CHARGE_BAKED_ANGLE,
+		PaletteTransform = goldRecolor,
+	})
+end
+
+-- Giro del sprite de la bola de fuego para que su cola apunte en sentido contrario
+-- al disparo. El frame exportado del codex vuela hacia abajo-derecha (~27.2°).
+local FIREBALL_BAKED_ANGLE = 27.2
+
+local function fireballRotationForDirection(direction: Vector3): number
+	return screenAngleForDirection(direction) - FIREBALL_BAKED_ANGLE
+end
+
+-- Bola de Fuego del Mago de Fuego (clic izquierdo): viaja en línea recta del Mago
+-- al enemigo (o al alcance máximo) y al impactar estalla con la animación de impacto.
+function Effects.fireballProjectile(startPosition: Vector3, direction: Vector3, basic: any, groundY: number)
+	local offset = Vector3.new(direction.X, 0, direction.Z)
+	if offset.Magnitude < 0.001 then
+		return
+	end
+	local flatDir = offset.Unit
+	local range = basic.Range
+	local speed = math.max(0.01, basic.ProjectileSpeed)
+
+	local targetPos, hitDistance = findProjectileTarget(startPosition, flatDir, range, speed, basic.HitRadius)
+	local flightTime = math.max(0.05, hitDistance / speed)
+	local impactPoint = projectileImpactPosition(startPosition, flatDir, targetPos, hitDistance, groundY)
+	local function impact()
+		PixelFx.play("FireballImpact", impactPoint)
+	end
+
+	local ball = PixelFx.play("FireballProjectile", startPosition, {
+		Rotation = fireballRotationForDirection(flatDir),
+	})
+	if not ball then
+		task.delay(flightTime, impact)
+		return
+	end
+
+	local startedAt = os.clock()
+	while true do
+		local progress = math.min(1, (os.clock() - startedAt) / flightTime)
+		if not ball:setPosition(startPosition + flatDir * (hitDistance * progress)) then
+			break
+		end
+		if progress >= 1 then
+			break
+		end
+		task.wait()
+	end
+	ball:stop()
+	impact()
+end
+
+-- ---------------------------------------------------------------------------
+-- Espadachin
+-- ---------------------------------------------------------------------------
+
+-- Tajo Rift (clic izquierdo): dos cortes diagonales fijos tomados de la
+-- animacion nueva (rift-slash_d0 y su espejo recentrado) que alternan en cada
+-- ataque formando siempre una cruz, en cualquier direccion. El par se dibuja
+-- centrado en el punto de golpe, que se adelanta 4 studs hacia el cursor para
+-- que quede delante del jugador y no encima. Sigue al personaje (Follow)
+-- manteniendo el desplazamiento inicial.
+local RIFT_SLASH_CENTER_DISTANCE = 4.0
+
+function Effects.riftSlash(originPosition: Vector3, direction: Vector3, alternate: boolean?, followPart: BasePart?)
+	local flat = Vector3.new(direction.X, 0, direction.Z)
+	if flat.Magnitude < 0.001 then
+		flat = Vector3.new(0, 0, -1)
+	else
+		flat = flat.Unit
+	end
+	local center = originPosition + flat * RIFT_SLASH_CENTER_DISTANCE
+	local effectName = if alternate then "RiftSlashAlt" else "RiftSlash"
+	PixelFx.play(effectName, center, {
+		Follow = followPart,
+	})
+end
+
+-- Tornado de Filos (Q): la animación exportada ya trae el tornado desplazándose
+-- en diagonal isométrica (hacia abajo-derecha, ~26.6°) alrededor de su origen.
+-- Para que el tornado se vea siempre erguido y viaje recto en cualquier
+-- dirección, el sprite no se rota: se ancla en cada punto del recorrido A -> B y
+-- se compensa por pantalla el avance dibujado dentro de la hoja. Además deja
+-- una estela muy chica de motas que se apagan.
+local TORNADO_BAKED_START_X = -26.57 -- avance dibujado al inicio (px de datos)
+local TORNADO_BAKED_END_X = 26.57 -- avance dibujado al final (px de datos)
+local TORNADO_BAKED_SLOPE = 0.5 -- en la hoja avanza 1 px en Y por cada 2 px en X
+local TORNADO_TRAVEL_START = 0.25 -- cuadro 5
+local TORNADO_TRAVEL_END = 1.45 -- cuadro 29
+
+local function spawnTornadoSpeck(position: Vector3)
+	local speck = newEffectPart({
+		Name = "BladeTornadoTrail",
+		Size = Vector3.new(0.5, 0.12, 0.5),
+		CFrame = CFrame.new(position + Vector3.new(0, 0.18, 0)) * CFrame.Angles(0, math.random() * math.pi, 0),
+		Color = Color3.fromRGB(170, 220, 255),
+		Transparency = 0.4,
+		Material = Enum.Material.Neon,
+	})
+	TweenService:Create(speck, TweenInfo.new(0.34, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Transparency = 1,
+		Size = Vector3.new(0.18, 0.06, 0.18),
+		Position = speck.Position + Vector3.new(0, 0.35, 0),
+	}):Play()
+	Debris:AddItem(speck, 0.38)
+end
+
+function Effects.bladeTornado(startPoint: Vector3, endPoint: Vector3, groundY: number)
+	local offset = Vector3.new(endPoint.X - startPoint.X, 0, endPoint.Z - startPoint.Z)
+	local pathLength = offset.Magnitude
+	local direction = if pathLength > 0.001 then offset / pathLength else Vector3.new(0, 0, -1)
+	local data = CombatFx.Effects.BladeTornado
+	local startGround = Vector3.new(startPoint.X, groundY, startPoint.Z)
+
+	-- Posición del ancla del mundo y desplazamiento de pantalla que cancela el
+	-- avance dibujado en la hoja para que el tornado visible quede exactamente
+	-- en A + dir * pathLength * progreso.
+	local function stateForTime(t: number): (Vector3, number, number)
+		local progress = math.clamp(
+			(t - TORNADO_TRAVEL_START) / (TORNADO_TRAVEL_END - TORNADO_TRAVEL_START),
+			0,
+			1
+		)
+		local worldPos = startGround + direction * (pathLength * progress)
+		local bakedX = TORNADO_BAKED_START_X + (TORNADO_BAKED_END_X - TORNADO_BAKED_START_X) * progress
+		local bakedY = bakedX * TORNADO_BAKED_SLOPE
+		return worldPos, -bakedX, -bakedY
+	end
+
+	local initialPos, initialOffsetX, initialOffsetY = stateForTime(0)
+	local effect = PixelFx.play("BladeTornado", initialPos, {
+		ScreenOffsetX = initialOffsetX,
+		ScreenOffsetY = initialOffsetY,
+	})
+	if not effect then
+		return
+	end
+
+	local duration = #data.Frames / data.Fps
+	-- El avance del sprite y la estela corren en paralelo para no demorar el
+	-- resto del casteo (el servidor recibe el aviso al instante).
+	task.spawn(function()
+		local startedAt = os.clock()
+		local lastSpeckAt = -1
+		while true do
+			local t = os.clock() - startedAt
+			if t >= duration then
+				break
+			end
+			local worldPos, offsetX, offsetY = stateForTime(t)
+			if not effect:setPosition(worldPos) then
+				break
+			end
+			effect:setScreenOffset(offsetX, offsetY)
+			-- Estela diminuta: pocas motas claras detrás del tornado mientras viaja.
+			if t >= TORNADO_TRAVEL_START and t <= TORNADO_TRAVEL_END and t - lastSpeckAt >= 0.09 then
+				lastSpeckAt = t
+				local jitter = Vector3.new((math.random() - 0.5) * 0.6, 0, (math.random() - 0.5) * 0.6)
+				spawnTornadoSpeck(worldPos - direction * 0.5 + jitter)
+			end
+			task.wait()
+		end
+		effect:stop()
+	end)
+end
+
+-- Tajos Dimensionales (E): se dibuja centrado en el punto del cursor.
+function Effects.dimensionalRend(groundPosition: Vector3)
+	PixelFx.play("DimensionalRend", groundPosition)
+end
+
+-- Último Suspiro (R): se dibuja centrado en el punto del cursor (suelo).
+function Effects.lastBreath(groundPosition: Vector3)
+	PixelFx.play("LastBreath", groundPosition)
+end
+
+-- ---------------------------------------------------------------------------
+-- Mago de Hielo
+-- ---------------------------------------------------------------------------
+
+-- Dardo de Escarcha (clic izquierdo): proyectil que viaja en línea recta hacia
+-- el enemigo (o al alcance máximo) y estalla con IceShardImpact. La hoja base
+-- apunta hacia abajo-derecha (26,6° en la cámara 2.5D).
+local ICE_SHARD_BAKED_ANGLE = 26.565
+
+function Effects.iceShardProjectile(startPosition: Vector3, direction: Vector3, basic: any, groundY: number)
+	local offset = Vector3.new(direction.X, 0, direction.Z)
+	if offset.Magnitude < 0.001 then
+		return
+	end
+	local flatDir = offset.Unit
+	local range = basic.Range
+	local speed = math.max(0.01, basic.ProjectileSpeed)
+
+	local targetPos, hitDistance = findProjectileTarget(startPosition, flatDir, range, speed, basic.HitRadius)
+	local flightTime = math.max(0.05, hitDistance / speed)
+	local impactPoint = projectileImpactPosition(startPosition, flatDir, targetPos, hitDistance, groundY)
+	local function impact()
+		PixelFx.play("IceShardImpact", impactPoint)
+	end
+
+	local dart = PixelFx.play("IceShardProjectile", startPosition, {
+		Rotation = screenAngleForDirection(flatDir) - ICE_SHARD_BAKED_ANGLE,
+	})
+	if not dart then
+		task.delay(flightTime, impact)
+		return
+	end
+
+	local startedAt = os.clock()
+	while true do
+		local progress = math.min(1, (os.clock() - startedAt) / flightTime)
+		if not dart:setPosition(startPosition + flatDir * (hitDistance * progress)) then
+			break
+		end
+		if progress >= 1 then
+			break
+		end
+		task.wait()
+	end
+	dart:stop()
+	impact()
+end
+
+-- Rueda de Escarcha (E): avanza delante del jugador hacia el cursor. Se usan
+-- 8 hojas direccionales (FrostWheel0..7) renderizadas desde el codex girando la
+-- camara en pasos de 45°, ya centradas en el punto de apoyo de la rueda: asi la
+-- perspectiva y orientación de la rueda son correctas en cualquier dirección
+-- (sin rotar un sprite 2D, que la inclinaba/daba vuelta). La animación se
+-- reproduce en el punto A y el ancla viaja en línea recta hasta B entre los
+-- cuadros 7 y 26; deja una estela mínima de motas heladas.
+local FROST_WHEEL_TRAVEL_START = 0.35 -- cuadro 7
+local FROST_WHEEL_TRAVEL_END = 1.30 -- cuadro 26 (impacto)
+
+local function spawnIceTrailSpeck(position: Vector3)
+	local speck = newEffectPart({
+		Name = "FrostWheelTrail",
+		Size = Vector3.new(0.45, 0.12, 0.45),
+		CFrame = CFrame.new(position + Vector3.new(0, 0.18, 0)) * CFrame.Angles(0, math.random() * math.pi, 0),
+		Color = Color3.fromRGB(190, 235, 255),
+		Transparency = 0.42,
+		Material = Enum.Material.Neon,
+	})
+	TweenService:Create(speck, TweenInfo.new(0.34, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Transparency = 1,
+		Size = Vector3.new(0.16, 0.06, 0.16),
+		Position = speck.Position + Vector3.new(0, 0.35, 0),
+	}):Play()
+	Debris:AddItem(speck, 0.38)
+end
+
+function Effects.frostWheel(startPoint: Vector3, endPoint: Vector3, groundY: number)
+	local offset = Vector3.new(endPoint.X - startPoint.X, 0, endPoint.Z - startPoint.Z)
+	local pathLength = offset.Magnitude
+	local direction = if pathLength > 0.001 then offset / pathLength else Vector3.new(0, 0, -1)
+	local dirIndex = directionIndex8(direction)
+	local effectName = "FrostWheel" .. tostring(dirIndex)
+	local data = CombatFx.Effects[effectName]
+	local startGround = Vector3.new(startPoint.X, groundY, startPoint.Z)
+
+	local effect = PixelFx.play(effectName, startGround)
+	if not effect then
+		return
+	end
+
+	local duration = #data.Frames / data.Fps
+	task.spawn(function()
+		local startedAt = os.clock()
+		local lastSpeckAt = -1
+		while true do
+			local t = os.clock() - startedAt
+			if t >= duration then
+				break
+			end
+			local progress = math.clamp(
+				(t - FROST_WHEEL_TRAVEL_START) / (FROST_WHEEL_TRAVEL_END - FROST_WHEEL_TRAVEL_START),
+				0,
+				1
+			)
+			local worldPos = startGround + direction * (pathLength * progress)
+			if not effect:setPosition(worldPos) then
+				break
+			end
+			if t >= FROST_WHEEL_TRAVEL_START and t <= FROST_WHEEL_TRAVEL_END and t - lastSpeckAt >= 0.09 then
+				lastSpeckAt = t
+				local jitter = Vector3.new((math.random() - 0.5) * 0.6, 0, (math.random() - 0.5) * 0.6)
+				spawnIceTrailSpeck(worldPos - direction * 0.5 + jitter)
+			end
+			task.wait()
+		end
+		effect:stop()
+	end)
+end
+
+-- Lanzas de Escarcha (Q): se dibuja centrado en el punto del cursor.
+function Effects.frostLanceRain(groundPosition: Vector3)
+	PixelFx.play("FrostLanceRain", groundPosition)
+end
+
+-- Estallido de Escarcha (R): se dibuja centrado en el punto del cursor (suelo).
+function Effects.iceShatter(groundPosition: Vector3)
+	PixelFx.play("IceShatter", groundPosition)
+end
+
+-- Tanque (Guerrero). Todas las habilidades nacen en el jugador y lo siguen
+-- mientras duran (Follow): si el Tanque camina, el efecto se mueve con él.
+-- Las direccionales usan las 8 hojas pre-renderizadas del codex para cada
+-- dirección (sin rotar sprites en pantalla); el índice sale de la dirección
+-- hacia el cursor, no de hacia dónde mira el personaje.
+
+-- Golpe Aplastante (clic izquierdo): arco de 150° hacia el cursor.
+function Effects.crushingBlow(groundPosition: Vector3, direction: Vector3, followPart: BasePart?)
+	PixelFx.play("CrushingBlow" .. tostring(directionIndex8(direction)), groundPosition, {
+		Follow = followPart,
+	})
+end
+
+-- Grito de Guerra (Q): onda de choque de 360° centrada en el jugador.
+function Effects.warCry(groundPosition: Vector3, followPart: BasePart?)
+	PixelFx.play("WarCry", groundPosition, { Follow = followPart })
+end
+
+-- Pisotón Titánico (E): abanico de 180° hacia el cursor.
+function Effects.titanStomp(groundPosition: Vector3, direction: Vector3, followPart: BasePart?)
+	PixelFx.play("TitanStomp" .. tostring(directionIndex8(direction)), groundPosition, {
+		Follow = followPart,
+	})
+end
+
+-- Escudos Titánicos (R): tres escudos caen en anillo alrededor del jugador.
+-- Lo siguen mientras caen (canalizando) y al impactar el suelo (cuadro 28)
+-- quedan clavados en ese punto, sin seguirlo mas.
+local TITAN_SHIELD_IMPACT_FRAME = 28
+function Effects.titanShield(groundPosition: Vector3, followPart: BasePart?)
+	PixelFx.play("TitanShield", groundPosition, {
+		Follow = followPart,
+		FollowFrames = TITAN_SHIELD_IMPACT_FRAME,
+	})
 end
 
 return Effects

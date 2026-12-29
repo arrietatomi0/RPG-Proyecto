@@ -1,4 +1,6 @@
--- Arranque del cliente: interfaz, cámara isométrica, combate, pestaña de razas y clase.
+-- Arranque del cliente: interfaz, cámara isométrica, combate, ventana TAB (inventario, razas y habilidades) y clase.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local ClientModules = script.Parent:WaitForChild("Client")
 local CameraController = require(ClientModules.CameraController)
 local Hud = require(ClientModules.Hud)
@@ -20,7 +22,11 @@ RaceGui.start()
 ClassSelectGui.start()
 AdminGui.start()
 AdminGui.setCallback(function()
-	RaceGui.toggle(true)
+	RaceGui.openTab("Races")
 end)
 SpriteController.start()
 EnemySpriteController.start()
+
+-- Pedir el estado de XP/habilidades y de raza cuando todos los módulos ya están escuchando.
+Remotes.get("RequestProgress"):FireServer()
+Remotes.get("RequestRace"):FireServer()

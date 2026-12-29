@@ -12,9 +12,18 @@ local EVENTS = {
 	"CombatFeedback", -- servidor -> cliente: (feedback: { kind: string, ... })
 	"RollRace", -- cliente -> servidor: (confirmReplace: boolean?)
 	"RaceState", -- servidor -> cliente: (state: { ... })
-	"ChooseClass", -- cliente -> servidor: (classId: string)
+	"ChooseClass", -- cliente -> servidor: (classId: string, subtypeId: string?) elige clase y su tipo inicial
 	"ClassState", -- servidor -> cliente: (state: { classId: string? })
 	"AdminAction", -- cliente -> servidor: (action: string, payload: any)
+	"RequestProgress", -- cliente -> servidor: () pide el estado de XP y habilidades
+	"RequestRace", -- cliente -> servidor: () pide el estado actual de raza/giros
+	"AbilityE", -- cliente -> servidor: (aimPoint: Vector3) habilidad E
+	"AbilityR", -- cliente -> servidor: (aimPoint: Vector3) habilidad R
+	"AdminState", -- servidor -> cliente: (state: { noCooldown = boolean })
+	"ProgressState", -- servidor -> cliente: (state: { level, xp, xpToNext, skillPoints, classId, learned, modifiers, ... })
+	"SpendSkillPoint", -- cliente -> servidor: (nodeId: string)
+	"ItemAction", -- cliente -> servidor: (action: string, payload: any?) inventario/equipo
+	"ItemState", -- servidor -> cliente: (state: { event, inventory, equipment })
 }
 
 function Remotes.init()

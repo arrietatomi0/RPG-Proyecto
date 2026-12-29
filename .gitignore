@@ -11,6 +11,7 @@ __pycache__/
 # Assets originales de terceros (pesados; el juego usa los .luau generados en src/)
 /assets/
 /assets2/
+/assets compartidos/
 
 # Notas viejas de conversaciones
 CONTEXTO.md

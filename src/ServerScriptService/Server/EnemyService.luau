@@ -16,6 +16,7 @@ local nextId = 0
 --   billboard: BillboardGui?, healthFill: Frame?,
 -- }
 local entities: { [number]: any } = {}
+local defeatedCallbacks: { (entity: any) -> () } = {}
 
 local function updateHealthBar(entity: any)
 	local fill = entity.healthFill
@@ -71,11 +72,17 @@ local function buildHealthBillboard(body: BasePart, titleText: string): (Billboa
 	return billboard, fill
 end
 
-function EnemyService.createEnemy(kind: string, basePosition: Vector3, zone: string?)
+-- options.Respawn = false deja al enemigo muerto (se usa en las salas de pasillo,
+-- donde el portal se abre al limpiar la sala).
+function EnemyService.createEnemy(kind: string, basePosition: Vector3, zone: string?, options: any?)
 	local data = (Config.Enemies :: any)[kind]
 	if not data then
 		warn(string.format("[%s] Enemigo desconocido: %s", Config.GameName, tostring(kind)))
 		return nil
+	end
+	local shouldRespawn = true
+	if type(options) == "table" and options.Respawn == false then
+		shouldRespawn = false
 	end
 	nextId += 1
 	local id = nextId
@@ -116,6 +123,7 @@ function EnemyService.createEnemy(kind: string, basePosition: Vector3, zone: str
 		health = data.Health,
 		maxHealth = data.Health,
 		alive = true,
+		respawn = shouldRespawn,
 		billboard = billboard,
 		healthFill = healthFill,
 	}
@@ -159,6 +167,30 @@ function EnemyService.getTargetsInRadius(origin: Vector3, radius: number, zone: 
 	return targets
 end
 
+-- Devuelve los enemigos vivos a lo largo de un segmento horizontal (pasillo de
+-- ancho `radius`, por ejemplo la embestida del Paladin). Filtra opcionalmente por zona.
+function EnemyService.getTargetsInSegment(origin: Vector3, target: Vector3, radius: number, zone: string?): { any }
+	local targets = {}
+	local ax, az = origin.X, origin.Z
+	local dx, dz = target.X - ax, target.Z - az
+	local len2 = dx * dx + dz * dz
+	for _, entity in entities do
+		if entity.alive and (not zone or entity.zone == zone) then
+			local pos = entity.hitPart.Position
+			local t = 0
+			if len2 > 0.0001 then
+				t = math.clamp(((pos.X - ax) * dx + (pos.Z - az) * dz) / len2, 0, 1)
+			end
+			local closestX, closestZ = ax + dx * t, az + dz * t
+			local dist = math.sqrt((pos.X - closestX) ^ 2 + (pos.Z - closestZ) ^ 2)
+			if dist - entity.hitRadius <= radius then
+				table.insert(targets, entity)
+			end
+		end
+	end
+	return targets
+end
+
 -- Aplica daño a un enemigo. Devuelve el resultado para mostrar el aviso al cliente.
 function EnemyService.applyDamage(entity: any, amount: number, _attacker: Player?): { amount: number, position: Vector3, killed: boolean }?
 	if not entity or not entity.alive then
@@ -175,12 +207,56 @@ function EnemyService.applyDamage(entity: any, amount: number, _attacker: Player
 		if entity.billboard then
 			entity.billboard.Enabled = false
 		end
-		local data = (Config.Enemies :: any)[entity.kind]
-		local respawnDelay = if data then data.RespawnDelay else 1.5
-		task.delay(respawnDelay, function()
-			if entities[entity.id] ~= entity then
-				return
+		for _, callback in defeatedCallbacks do
+			local ok, err = pcall(callback, entity)
+			if not ok then
+				warn("[EnemyService] Error en callback de derrota:", err)
 			end
+		end
+		if entity.respawn then
+			local data = (Config.Enemies :: any)[entity.kind]
+			local respawnDelay = if data then data.RespawnDelay else 1.5
+			task.delay(respawnDelay, function()
+				if entities[entity.id] ~= entity then
+					return
+				end
+				entity.health = entity.maxHealth
+				entity.alive = true
+				entity.model:SetAttribute("Alive", true)
+				if entity.billboard then
+					entity.billboard.Enabled = true
+				end
+				updateHealthBar(entity)
+			end)
+		end
+	end
+
+	return { amount = amount, position = hitPosition, killed = killed, kind = entity.kind }
+end
+
+-- Cantidad de enemigos vivos (en total o filtrado por zona/sala).
+function EnemyService.getAliveCount(zone: string?): number
+	local count = 0
+	for _, entity in entities do
+		if entity.alive and (not zone or entity.zone == zone) then
+			count += 1
+		end
+	end
+	return count
+end
+
+-- Registra un callback que se llama cuando un enemigo es derrotado.
+function EnemyService.onDefeated(callback: (entity: any) -> ())
+	if type(callback) == "function" then
+		table.insert(defeatedCallbacks, callback)
+	end
+end
+
+-- Reinicia todos los enemigos de una sala: revive a los derrotados y les llena la vida.
+function EnemyService.respawnZone(zone: string): number
+	local count = 0
+	for _, entity in entities do
+		if entity.zone == zone then
 			entity.health = entity.maxHealth
 			entity.alive = true
 			entity.model:SetAttribute("Alive", true)
@@ -188,10 +264,10 @@ function EnemyService.applyDamage(entity: any, amount: number, _attacker: Player
 				entity.billboard.Enabled = true
 			end
 			updateHealthBar(entity)
-		end)
+			count += 1
+		end
 	end
-
-	return { amount = amount, position = hitPosition, killed = killed }
+	return count
 end
 
 -- Quita una entidad (se usará al destruir salas en fases más adelante).

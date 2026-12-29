@@ -10,8 +10,10 @@ local CameraController = {}
 
 local player = Players.LocalPlayer
 local currentTarget: Vector3? = nil
-local targetDistance = Config.Camera.Distance
-local currentDistance = Config.Camera.Distance
+-- El juego arranca con el zoom mas alejado configurado.
+local initialDistance = Config.Camera.MaxDistance
+local targetDistance = initialDistance
+local currentDistance = initialDistance
 
 local function getRoot(): BasePart?
 	local character = player.Character

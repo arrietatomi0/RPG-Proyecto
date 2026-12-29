@@ -4,6 +4,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local StarterPlayer = game:GetService("StarterPlayer")
 local Config = require(ReplicatedStorage.Shared.Config)
+local Classes = require(ReplicatedStorage.Shared.Classes)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 -- TAB se usa para abrir la pestaña de razas: desactivar ShiftLock de Roblox.
@@ -15,6 +16,8 @@ local RaceService = require(ServerModules.RaceService)
 local ClassService = require(ServerModules.ClassService)
 local AdminService = require(ServerModules.AdminService)
 local AvatarService = require(ServerModules.AvatarService)
+local ProgressionService = require(ServerModules.ProgressionService)
+local ItemService = require(ServerModules.ItemService)
 
 Remotes.init()
 WorldService.init()
@@ -23,11 +26,23 @@ RaceService.start()
 ClassService.start()
 AdminService.start()
 AvatarService.start()
+ProgressionService.start()
+ItemService.start()
 
--- Al elegir o cambiar de clase, reiniciar enfriamientos de ataque/habilidad.
-Remotes.get("ChooseClass").OnServerEvent:Connect(function(player: Player, classId: any)
-	if require(ReplicatedStorage.Shared.Classes).get(classId) then
+-- Al elegir o cambiar de clase (y su tipo/elemento inicial): reiniciar enfriamientos
+-- y actualizar el árbol de habilidades.
+Remotes.get("ChooseClass").OnServerEvent:Connect(function(player: Player, classId: any, subtypeId: any)
+	if Classes.get(classId) then
 		CombatService.resetCooldowns(player)
+		-- Diferido: asegura que ClassService ya guardó la clase antes de enviar el estado.
+		task.defer(function()
+			if player.Parent then
+				if type(subtypeId) == "string" then
+					ProgressionService.chooseSubtype(player, classId, subtypeId)
+				end
+				ProgressionService.onClassChanged(player)
+			end
+		end)
 	end
 end)
 

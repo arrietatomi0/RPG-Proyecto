@@ -9,8 +9,28 @@ local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local RaceService = {}
 
--- data[Player] = { raceId = string, spins = number, lastRollRollback? }
+-- data[Player] = { raceId = string, spins = number, pity = { [rarityId]: number } }
 local data: { [Player]: any } = {}
+
+-- Contador de garantía: tiradas seguidas sin obtener cada rareza (o una mejor).
+local function newPity(): { [string]: number }
+	local pity: { [string]: number } = {}
+	for _, rarity in Races.Rarities do
+		pity[rarity.Id] = 0
+	end
+	return pity
+end
+
+-- Cuántas tiradas faltan (como mínimo 1) para que cada rareza quede garantizada.
+local function pityRemaining(entry: any): { [string]: number }
+	local remaining: { [string]: number } = {}
+	local state = entry.pity or {}
+	for _, rarity in Races.Rarities do
+		local misses = state[rarity.Id] or 0
+		remaining[rarity.Id] = math.max(1, rarity.GuaranteeRolls - misses)
+	end
+	return remaining
+end
 
 local function sendState(player: Player, event: string, extra: { [string]: any }?)
 	local entry = data[player]
@@ -21,6 +41,7 @@ local function sendState(player: Player, event: string, extra: { [string]: any }
 		event = event,
 		raceId = entry.raceId,
 		spins = entry.spins,
+		pity = pityRemaining(entry),
 	}
 	local race = Races.get(entry.raceId)
 	if race then
@@ -34,30 +55,70 @@ local function sendState(player: Player, event: string, extra: { [string]: any }
 	Remotes.get("RaceState"):FireClient(player, payload)
 end
 
--- Sorteo de dos pasos: primero rareza (1..100), luego raza dentro de la rareza (1..100).
-local function rollRaceId(): string
-	local rarityRoll = math.random(1, 100)
-	local cumulative = 0
-	local rarityId = "Comun"
+-- Elige la rareza de una tirada. Si alguna rareza llegó a su límite de garantía
+-- (tantas tiradas seguidas sin obtenerla a ella o a una mejor), se fuerza la más
+-- rara de las que estén en ese punto. Si no, se sortea con los porcentajes.
+local function pickRarity(entry: any): string
+	local pity = entry.pity or {}
+	local forcedRarity: string? = nil
 	for _, rarity in Races.Rarities do
-		cumulative += rarity.Percent
-		if rarityRoll <= cumulative then
-			rarityId = rarity.Id
-			break
+		local misses = pity[rarity.Id] or 0
+		if misses >= rarity.GuaranteeRolls - 1 then
+			forcedRarity = rarity.Id
 		end
 	end
+	if forcedRarity then
+		return forcedRarity
+	end
 
-	local raceRoll = math.random(1, 100)
-	cumulative = 0
-	local chosenId = "Humano"
-	for _, race in Races.byRarity(rarityId) do
+	local rarityRoll = math.random() * 100
+	local cumulative = 0
+	for _, rarity in Races.Rarities do
+		cumulative += rarity.Percent
+		if rarityRoll < cumulative then
+			return rarity.Id
+		end
+	end
+	return "Comun"
+end
+
+-- Elige la raza dentro de una rareza (0..100 continuo con los pesos internos).
+local function pickRaceId(rarityId: string): string
+	local pool = Races.byRarity(rarityId)
+	local chosenId = if #pool > 0 then pool[#pool].Id else "Humano"
+	local raceRoll = math.random() * 100
+	local cumulative = 0
+	for _, race in pool do
 		cumulative += race.PercentInRarity
-		if raceRoll <= cumulative then
+		if raceRoll < cumulative then
 			chosenId = race.Id
 			break
 		end
 	end
 	return chosenId
+end
+
+-- Sorteo completo: rareza (con garantía) y luego raza dentro de la rareza.
+local function rollRaceId(entry: any): string
+	return pickRaceId(pickRarity(entry))
+end
+
+-- Actualiza los contadores de garantía tras obtener una raza de rarezaId:
+-- se reinician las rarezas iguales o menores y suman una falta las mayores.
+local function applyPityResult(entry: any, rarityId: string)
+	local pity = entry.pity
+	if not pity then
+		pity = newPity()
+		entry.pity = pity
+	end
+	local wonRank = Races.rarityRank(rarityId)
+	for _, rarity in Races.Rarities do
+		if wonRank >= Races.rarityRank(rarity.Id) then
+			pity[rarity.Id] = 0
+		else
+			pity[rarity.Id] = (pity[rarity.Id] or 0) + 1
+		end
+	end
 end
 
 -- Muestra el nombre de la raza actual arriba de la cabeza, sin cambiar la apariencia.
@@ -145,9 +206,9 @@ local function runRoll(player: Player, entry: any, rolledId: string)
 		end
 		entry.raceId = rolledId
 		entry.rolling = false
-
-		local rolledRace = Races.get(rolledId)
-		local rarity = rolledRace and Races.getRarity(rolledRace.Rarity)
+		if rolledRace then
+			applyPityResult(entry, rolledRace.Rarity)
+		end
 		updateRaceBillboard(player)
 
 		sendState(player, "rolled", {
@@ -183,12 +244,12 @@ local function onRollRequest(player: Player, confirmReplace: any)
 	end
 
 	if entry.spins < 1 then
-		sendState(player, "error", { message = "No te quedan giros. Derrota muñecos de práctica para ganar más." })
+		sendState(player, "error", { message = "No te quedan giros. Sube de nivel para ganar más." })
 		return
 	end
 
 	entry.spins -= 1
-	runRoll(player, entry, rollRaceId())
+	runRoll(player, entry, rollRaceId(entry))
 end
 
 -- Funciones para el menú de admin (solo acceso autorizado en AdminService).
@@ -213,19 +274,8 @@ function RaceService.forceRoll(player: Player, rarityId: string): boolean
 		return false
 	end
 
-	-- Tirada interna dentro de la rareza elegida (1..100 con sus pesos).
-	local raceRoll = math.random(1, 100)
-	local cumulative = 0
-	local chosen = pool[#pool]
-	for _, race in pool do
-		cumulative += race.PercentInRarity
-		if raceRoll <= cumulative then
-			chosen = race
-			break
-		end
-	end
-
-	runRoll(player, entry, chosen.Id)
+	-- Tirada interna dentro de la rareza elegida (0..100 continuo, con sus pesos).
+	runRoll(player, entry, pickRaceId(rarityId))
 	return true
 end
 
@@ -234,6 +284,7 @@ function RaceService.setupPlayer(player: Player)
 		raceId = "Humano", -- Raza inicial por defecto; texto visible sobre el personaje.
 		spins = Config.Race.StartingSpins,
 		rolling = false,
+		pity = newPity(),
 	}
 	updateRaceBillboard(player)
 	sendState(player, "init")
@@ -248,9 +299,30 @@ function RaceService.onDummyDefeated(player: Player)
 	if not entry then
 		return
 	end
-	entry.spins += Config.Race.SpinRewardPerDummy
+	local reward = Config.Race.SpinRewardPerDummy or 0
+	if reward <= 0 then
+		return
+	end
+	entry.spins += reward
 	sendState(player, "spin_earned", {
-		message = "+1 giro por derrotar un muñeco de práctica",
+		message = string.format("+%d giro%s por derrotar un enemigo", reward, if reward == 1 then "" else "s"),
+	})
+end
+
+-- Giros ganados al subir de nivel (lo llama ProgressionService).
+function RaceService.onLevelUp(player: Player, levelsGained: number)
+	local entry = data[player]
+	if not entry then
+		return
+	end
+	local perLevel = Config.Race.SpinRewardPerLevel or 0
+	local reward = perLevel * math.max(1, math.floor(levelsGained))
+	if reward <= 0 then
+		return
+	end
+	entry.spins += reward
+	sendState(player, "spin_earned", {
+		message = string.format("+%d giro%s por subir de nivel", reward, if reward == 1 then "" else "s"),
 	})
 end
 
@@ -265,6 +337,13 @@ function RaceService.start()
 	end
 
 	Remotes.get("RollRace").OnServerEvent:Connect(onRollRequest)
+
+	-- El cliente pide el estado al cargar sus módulos (para el sprite de raza y los giros).
+	Remotes.get("RequestRace").OnServerEvent:Connect(function(player: Player)
+		if data[player] then
+			sendState(player, "sync")
+		end
+	end)
 
 	Players.PlayerAdded:Connect(function(player)
 		RaceService.setupPlayer(player)

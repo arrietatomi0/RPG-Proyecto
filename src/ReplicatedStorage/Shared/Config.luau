@@ -16,7 +16,7 @@ Config.Player = {
 Config.Camera = {
 	YawDegrees = 45, -- Giro horizontal de la vista.
 	PitchDegrees = -42, -- Inclinación hacia abajo.
-	Distance = 44, -- Distancia inicial al jugador.
+	Distance = 44, -- Distancia de referencia (el juego arranca con MaxDistance).
 	MinDistance = 22, -- Máximo acercamiento con la ruedita.
 	MaxDistance = 70, -- Máximo alejamiento con la ruedita.
 	ZoomStep = 4, -- Studs por paso de la ruedita.
@@ -54,14 +54,35 @@ Config.EnemySprite = {
 }
 
 -- Enemigos. Por ahora son estáticos: no se mueven ni atacan.
+-- XpReward: experiencia que da derrotar a cada uno (ver Config.Experience y Shared/Progression).
 Config.Enemies = {
-	Skeleton = { DisplayName = "Esqueleto", Health = 120, RespawnDelay = 1.5 },
-	Orc = { DisplayName = "Orco", Health = 120, RespawnDelay = 1.5 },
+	Skeleton = { DisplayName = "Esqueleto", Health = 120, RespawnDelay = 1.5, XpReward = 12 },
+	Orc = { DisplayName = "Orco", Health = 120, RespawnDelay = 1.5, XpReward = 16 },
+}
+
+-- Experiencia y progresión.
+-- Curva: XP para pasar del nivel L al L+1 = round((BaseXp + Growth * L^Exponent) * XpMultiplier).
+-- Empieza suave (los primeros niveles caen en pocos enemigos) y el término
+-- cuadrático domina en los niveles altos, haciendo que cada vez cueste más.
+-- Balance: con la curva actual se necesitan ~346.500 XP para llegar al nivel 100
+-- (1,5x la curva anterior). Con ~7.700 XP por hora de farmeo (unos 550 enemigos
+-- por hora a 14 XP promedio) son ~45 horas de juego. Ajustable con XpMultiplier.
+Config.Experience = {
+	MaxLevel = 100,
+	BaseXp = 12, -- Parte plana: hace fluidos los primeros niveles.
+	Growth = 0.7, -- Cuánto suma el término por nivel.
+	Exponent = 2, -- Crecimiento cuadrático del costo por nivel.
+	XpMultiplier = 1.5, -- 1,5x más exigente (subir/bajar para calibrar el ritmo).
+	StartingSkillPoints = 0, -- Sin punto inicial: el primero llega al nivel 5.
+	SkillPointInterval = 5, -- +1 punto de habilidad cada 5 niveles (5, 10, 15...).
 }
 
 -- Efectos de ataque (pixel art) dibujados en el cliente. Los datos de los
 -- fotogramas están en Shared/Assets/CombatFx.luau; acá se ajusta su tamaño en
 -- el mundo, velocidad y el impulso leve del personaje al atacar.
+-- Config de los efectos de ataque (fotogramas en Shared/Assets/CombatFx.luau).
+-- Width/Height son el tamaño en "píxeles de efecto"; con PixelsPerStud=20 se
+-- convierten a studs en el mundo.
 Config.CombatFx = {
 	PixelsPerStud = 20, -- Unidades de Width/Height de Effects que equivalen a 1 stud (20 = 1 stud).
 	-- Los efectos se dibujan con tamaño fijo en studs, así escalan con el zoom
@@ -89,17 +110,84 @@ Config.CombatFx = {
 	Effects = {
 		Slash = { Width = 128, Height = 128, Speed = 1 }, -- Guerrero: clic izquierdo.
 		Shockwave = { Width = 520, Height = 325, Speed = 1.135 }, -- Guerrero: Q (1,85 s; 0,25 s menos que antes).
-		AstralConvergence = { Width = 320, Height = 200, Speed = 1.3 }, -- Mago: clic izquierdo (explosión).
-		FireVortex = { Width = 430, Height = 269, Speed = 1.45 }, -- Mago: Q (3,3 s; 1,5 s menos que antes).
+		AstralConvergence = { Width = 320, Height = 200, Speed = 1.3 }, -- Mago (otros elementos): clic izquierdo.
+		-- Bola de Fuego (Mago de Fuego, clic izquierdo): exportada del codex 25d con
+		-- size 0.50, gain 0.50, dither 0.90, tailLength 2.0, sparks 25, debris 11,
+		-- ringSize 0.5, hitstop 0, flash 0.7 y snap 2.2 (ver assets compartidos/animaciones-mago/ajustes).
+		FireballProjectile = { Width = 224, Height = 224, Speed = 1 }, -- Bola con cola en vuelo (30 frames, recorte 128x128).
+		FireballImpact = { Width = 288, Height = 288, Speed = 1 }, -- Explosion de la bola (26 frames, recorte 128x128).
+		-- Paladin (Guerrero): animaciones de assets compartidos/animaciones-espada.
+		-- Basic: 8 hojas direccionales (se elige la de la dirección, no se rota el
+		-- sprite), ancladas al piso del lanzador; escala para el alcance de 6 studs.
+		SwordSlash0 = { Width = 536, Height = 335, Speed = 1 },
+		SwordSlash1 = { Width = 536, Height = 335, Speed = 1 },
+		SwordSlash2 = { Width = 536, Height = 335, Speed = 1 },
+		SwordSlash3 = { Width = 536, Height = 335, Speed = 1 },
+		SwordSlash4 = { Width = 536, Height = 335, Speed = 1 },
+		SwordSlash5 = { Width = 536, Height = 335, Speed = 1 },
+		SwordSlash6 = { Width = 536, Height = 335, Speed = 1 },
+		SwordSlash7 = { Width = 536, Height = 335, Speed = 1 },
+		FullCircleSlash = { Width = 496, Height = 496, Speed = 1.25 }, -- Q: Tajo Circular (radio visual ~7,5 studs).
+		ChargeSlash = { Width = 620, Height = 620, Speed = 1.5 }, -- E: Embestida (recorrido visual ~10 studs).
+		GiantSword = { Width = 588, Height = 368, Speed = 1 }, -- R: Espada Gigante (explosion visual ~11 studs).
+		FireExplosion = { Width = 400, Height = 250, Speed = 1 }, -- Mago de Fuego: Q (Explosión Ígnea, 2,7 s).
+		FireVortex = { Width = 430, Height = 269, Speed = 1.45 }, -- Vórtice (el Mago de Fuego lo usa a velocidad 1: 4,9 s).
+		-- Espadachin:
+		--   Basic: Tajo Rift (dos cortes diagonales fijos que alternan formando una
+		--   cruz; el par se dibuja centrado en el punto de golpe, delante del jugador).
+		--   Q: Tornado de Filos (viaja delante del jugador hacia el cursor).
+		--   E: Tajos Dimensionales (varios cortes en el punto del cursor).
+		--   R: Ultimo Suspiro (definitiva en el punto del cursor).
+		RiftSlash = { Width = 352, Height = 220, Speed = 1 },
+		RiftSlashAlt = { Width = 352, Height = 220, Speed = 1 },
+		BladeTornado = { Width = 416, Height = 260, Speed = 1 },
+		DimensionalRend = { Width = 384, Height = 240, Speed = 1 },
+		LastBreath = { Width = 616, Height = 385, Speed = 1 },
+		-- Tanque (Guerrero): animaciones de assets compartidos/animaciones-tanque.
+		-- Basic y E usan 8 hojas direccionales exportadas del codex (se elige la
+		-- hoja de la dirección, nunca se rota el sprite). Q y R son de 360°.
+		CrushingBlow0 = { Width = 450, Height = 281, Speed = 1 },
+		CrushingBlow1 = { Width = 450, Height = 281, Speed = 1 },
+		CrushingBlow2 = { Width = 450, Height = 281, Speed = 1 },
+		CrushingBlow3 = { Width = 450, Height = 281, Speed = 1 },
+		CrushingBlow4 = { Width = 450, Height = 281, Speed = 1 },
+		CrushingBlow5 = { Width = 450, Height = 281, Speed = 1 },
+		CrushingBlow6 = { Width = 450, Height = 281, Speed = 1 },
+		CrushingBlow7 = { Width = 450, Height = 281, Speed = 1 },
+		WarCry = { Width = 666, Height = 416, Speed = 1 }, -- Q: Grito de Guerra (radio visual ~10 studs, +30%).
+		TitanStomp0 = { Width = 686, Height = 429, Speed = 1 },
+		TitanStomp1 = { Width = 686, Height = 429, Speed = 1 },
+		TitanStomp2 = { Width = 686, Height = 429, Speed = 1 },
+		TitanStomp3 = { Width = 686, Height = 429, Speed = 1 },
+		TitanStomp4 = { Width = 686, Height = 429, Speed = 1 },
+		TitanStomp5 = { Width = 686, Height = 429, Speed = 1 },
+		TitanStomp6 = { Width = 686, Height = 429, Speed = 1 },
+		TitanStomp7 = { Width = 686, Height = 429, Speed = 1 },
+		TitanShield = { Width = 907.2, Height = 567, Speed = 1 }, -- R: Escudos Titánicos (+40%: radio visual ~17 studs).
+		-- Mago de Hielo:
+		IceShardProjectile = { Width = 220, Height = 220, Speed = 1 },
+		IceShardImpact = { Width = 200, Height = 200, Speed = 1 },
+		FrostLanceRain = { Width = 600, Height = 375, Speed = 1 },
+		FrostWheel0 = { Width = 400, Height = 250, Speed = 1 },
+		FrostWheel1 = { Width = 400, Height = 250, Speed = 1 },
+		FrostWheel2 = { Width = 400, Height = 250, Speed = 1 },
+		FrostWheel3 = { Width = 400, Height = 250, Speed = 1 },
+		FrostWheel4 = { Width = 400, Height = 250, Speed = 1 },
+		FrostWheel5 = { Width = 400, Height = 250, Speed = 1 },
+		FrostWheel6 = { Width = 400, Height = 250, Speed = 1 },
+		FrostWheel7 = { Width = 400, Height = 250, Speed = 1 },
+		IceShatter = { Width = 600, Height = 375, Speed = 1 },
+		StarbladeCataclysm = { Width = 600, Height = 375, Speed = 1 }, -- Mago de Fuego: R (Cataclismo Estelar, 6,5 s).
 	},
 }
 
 -- Sistema de razas (por ahora solo texto: no cambia apariencia ni atributos de juego).
 Config.Race = {
 	StartingSpins = 10, -- Giros gratis al entrar.
-	SpinRewardPerDummy = 1, -- Giros ganados al derrotar un muñeco de práctica.
+	SpinRewardPerLevel = 1, -- Giros ganados por cada subida de nivel.
+	SpinRewardPerDummy = 0, -- Por ahora derrotar enemigos no da giros.
 	ConfirmHighRarity = true, -- Pide confirmación antes de reemplazar Legendaria o Secreta.
-	RollAnimationTime = 1.8, -- Duración de la ruleta antes de mostrar la raza obtenida.
+	RollAnimationTime = 5.0, -- Duración de la ruleta antes de mostrar la raza obtenida (giro + frenado).
 }
 
 return Config

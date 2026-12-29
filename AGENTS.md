@@ -67,6 +67,22 @@ En la respuesta final al usuario, incluí siempre cómo terminó la ejecución d
 - Si el cambio es solo de documentación (`.md`), igual ejecutá
   `SINCRONIZAR.bat --no-pause` al terminar; si Studio no está disponible, aclaralo.
 
+## Armaduras y sprites de objetos (regla obligatoria)
+
+Estas reglas se aplican **SIEMPRE** que agreguemos una armadura u objeto equipable con capa visual (no hace falta que el usuario lo vuelva a aclarar):
+
+- **Se adapta a TODOS los sprites jugables** (Humano, Orco, Tiefling, Dracónido y Deidad) sobre la misma grilla lógica **16×24** y en las **4 direcciones** (Down, Left, Right, Up). El sprite fuente en `assets/items/` se recorta y se ajusta a la zona exacta del cuerpo; nunca se escala al tamaño completo del personaje. **No se agregan masas de cuerpo ni píxeles extra fuera de la silueta del personaje**: se pintan los píxeles que ya existen.
+- **Medidas finales de las pecheras**: textura de **8×6 píxeles** (zona del pecho, filas 11..16). Al equiparla se pinta sobre **todos los píxeles opacos del cuerpo en las filas 11..16** (incluidos hombros/brazos a esa altura) de cada cuadro y raza, tapando la piel de esa zona; no debe tapar cabeza (filas 0..10) ni piernas (filas 17+).
+- **Medidas finales de las botas**: textura de **10×4 píxeles** (zona de los pies, filas 19..22). Se pinta sobre **todos los píxeles opacos del cuerpo en las filas 19..22** de cada cuadro y raza. Deben verse chicas, del tamaño de los pies del sprite.
+- **Pantalones**: deshabilitados por ahora (no hay objeto de pantalón en el juego; la ranura queda vacía).
+- **Pintado sobre el cuerpo (pecheras y botas)**: las piezas que cubren una zona llevan `Paint = { Y0 = ..., Y1 = ..., Textures = { Down = {filas}, ... } }` además de `Layers`. Las texturas de `Paint` salen del arte original de `assets/items/` (recortado a 8×6 o 10×4, cuantizado a la paleta del objeto y relleno sin huecos transparentes) y `enhance_paint_texture` en `tools/gen_armor_art.py` les agrega detalles suaves en píxeles sin cambiar la forma: un poco de contraste para leer pliegues/placas, cinturón oscuro con hebilla clara y remaches en pecheras, y suela oscura, brillo en la caña y hebilla en botas. `CharacterRig.applyArmorPaint` mapea la textura a la silueta real de los píxeles del cuerpo en esas filas para el cuadro actual (cualquier raza, dirección y cuadro de caminata, izquierda o derecha) y reemplaza esos píxeles por tonos del equipamiento. `Layers` queda solo para la vista previa quieta del inventario cuando no hay `Paint`.
+- **Icono del inventario**: **16×16**.
+- **Fuente del arte**: `assets/items/<id>.png` con las 4 vistas en orden **frente, izquierda, derecha, espalda** y fondo transparente.
+- **Generación**: `src/ReplicatedStorage/Shared/Assets/ArmorSprites.luau` se genera únicamente con `python tools/gen_armor_art.py` (agregar el sprite nuevo a `SPRITES` en ese script con su colocación). No editar ese `.luau` a mano. Registrar el objeto en `src/ReplicatedStorage/Shared/Items.luau` (con el `Slot` que corresponda —`Chest`, `Pants`, `Helmet`, `Gloves`, `Boots`— (hoy `Pants` está deshabilitado), `Sprite = "<clave>"` y su entrada en `Items.DropPools` si corresponde).
+- **Botín**: los enemigos sueltan UN objeto del pool de su tier con **50% de probabilidad** (`Items.DropChance = 0.5`): esqueletos → items de cuero; orcos → items de hierro.
+- **Validación obligatoria**: componer la capa sobre las 5 razas en las 4 direcciones y probar en Play: matar enemigo → aparece en inventario → arrastrar a la ranura → se ve en la vista previa y en el personaje del mundo en las 4 direcciones, caminando y atacando.
+- Para futuras piezas de otras ranuras (casco, botas, guantes) aplicar el mismo principio: medir la zona exacta del cuerpo sobre la grilla 16×24, que sirva para todas las razas, y dejar las medidas registradas acá.
+
 ## Contexto rápido
 
 - Lugar compartido: **Proyecto de RPG** (Team Create) — placeId `119776753310162`.
